@@ -308,7 +308,8 @@ export class Round {
       p.ape.setActive(true);
       p.ape.armLost = { left: false, right: false };
       this.applyPower(p);
-      p.ape.setMonsterLook(p.role === 'monster', move.monsterLookScale);
+      p.ape.setMonsterLook(p.role === 'monster');
+      p.ape.setSize(p.role === 'monster' ? move.monsterSize : 1); // 기준 이미지: 몬스터는 생존자보다 훨씬 큼 (사용자 결정 2배)
       let at: THREE.Vector3;
       if (p.role === 'monster') at = MONSTER_SPAWN.clone();
       else {
@@ -708,7 +709,8 @@ export class Round {
       drv.stop(now);
       const h = this.aiHold;
       const fwd = m.ape.forward(new THREE.Vector3());
-      h.hand.setTarget(mPos.clone().addScaledVector(fwd, 0.75).add(new THREE.Vector3(0, 0.35, 0)));
+      const k = m.ape.size;
+      h.hand.setTarget(mPos.clone().addScaledVector(fwd, 0.75 * k).add(new THREE.Vector3(0, 0.35 * k, 0)));
       if (h.killAt && now >= h.killAt) {
         h.killAt = 0;
         this.aiKill(h.victim);
@@ -734,7 +736,7 @@ export class Round {
     if (target) {
       m.lastSeen = this.posOf(target);
       m.goal = null;
-      if (td <= move.aiCatchRange) {
+      if (td <= move.aiCatchRange + (m.ape.size - 1) * RADIUS) {
         this.aiCatch(m, target, now);
         return;
       }
@@ -840,12 +842,12 @@ export class Round {
   }
 
   /** 카메라가 따라갈 곳: 잡혀 있으면 내 인형, 죽었으면 몬스터 (관전), 아니면 null (내 몸) */
-  cameraTarget(): { pos: THREE.Vector3; body: RAPIER.RigidBody; facing?: number } | null {
+  cameraTarget(): { pos: THREE.Vector3; body: RAPIER.RigidBody; facing?: number; size?: number } | null {
     if (!this.active) return null;
     const me = this.meP;
     if (me.role === 'survivor' && me.life === 'dead' && this.monster) {
       // 관전: 몬스터 뒤에서 몬스터가 보는 쪽을 봄
-      return { pos: this.posOf(this.monster), body: this.monster.ape.body, facing: this.monster.ape.facing };
+      return { pos: this.posOf(this.monster), body: this.monster.ape.body, facing: this.monster.ape.facing, size: this.monster.ape.size };
     }
     if (me.life === 'caught' || me.life === 'down' || me.life === 'dead') {
       return { pos: me.doll.torsoPos(), body: me.doll.parts.torso.body };
@@ -886,6 +888,7 @@ export class Round {
     me.hands.left.strength = me.hands.right.strength = 1;
     this.d.weapons.strongScale = 1;
     me.setMonsterLook(false);
+    me.setSize(1);
     if (!me.active) me.setActive(true);
     this.updateGrabbables();
   }

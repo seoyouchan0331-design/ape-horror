@@ -42,6 +42,8 @@ export class Hand {
   squeeze = 0;
   /** 힘 배율 (몬스터): 손 최대 힘·쥐어짜기 빠르기·쥐어짜기 피해 */
   strength = 1;
+  /** 몸 크기 배율 (몬스터): 팔 길이·어깨 높이 */
+  scale = 1;
 
   private pending: PendingGrab | null = null;
   private grabJoint: RAPIER.ImpulseJoint | null = null;
@@ -89,7 +91,7 @@ export class Hand {
     const p = this.player.translation();
     this.targetLocal.set(from.x - p.x, from.y - p.y, from.z - p.z);
     this.rope = this.world.createImpulseJoint(
-      RAPIER.JointData.rope(move.armReach + 0.3, SHOULDER_ANCHOR, { x: 0, y: 0, z: 0 }),
+      RAPIER.JointData.rope((move.armReach + 0.3) * this.scale, { x: 0, y: SHOULDER_ANCHOR.y * this.scale, z: 0 }, { x: 0, y: 0, z: 0 }),
       this.player,
       this.body,
       true,
@@ -244,7 +246,7 @@ export class Hand {
         if (len > 0.02) {
           // 원하는 몸 속도 (끌어당기는 방향, 최대 hangPullSpeed). 어깨가 쥔 곳보다 높아지면 더 안 올라감
           const p = this.player.translation();
-          const shoulderY = p.y + SHOULDER_ANCHOR.y;
+          const shoulderY = p.y + SHOULDER_ANCHOR.y * this.scale;
           const want = pull.clone().setLength(Math.min(move.hangPullSpeed, len * 4));
           if (shoulderY >= this.staticPoint.y && want.y > 0) want.y = 0;
           const pmass = this.player.mass();

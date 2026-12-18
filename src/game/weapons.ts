@@ -392,7 +392,7 @@ export class WeaponSystem {
    * 화면에서 무기와 가장 가까운 부위 기준. 없으면 기본 깊이.
    */
   private depthTarget(sh: THREE.Vector3, head0: THREE.Vector3, fwd: THREE.Vector3) {
-    const maxD = move.armReach + this.def.headAt + 0.3;
+    const maxD = move.armReach * this.player.size + this.def.headAt + 0.3;
     let best: number | null = null;
     let bestLat = move.weaponLockRange;
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
@@ -450,7 +450,7 @@ export class WeaponSystem {
     this.w += Math.sign(dw) * Math.min(Math.abs(dw), move.weaponDepthSpeed * dt);
     const head = sh.clone().addScaledVector(right, this.u).addScaledVector(up, this.v).addScaledVector(fwd, this.w);
     // 바닥 아래로는 안 감
-    const floorY = this.player.body.translation().y - 0.6 + 0.08;
+    const floorY = this.player.feetY + 0.08;
     if (head.y < floorY) {
       this.v += floorY - head.y;
       head.y = floorY;
@@ -458,7 +458,7 @@ export class WeaponSystem {
     // 2) 손 목표: 머리가 거기 오도록 손은 어깨 쪽으로 무기 길이만큼
     const toHead = head.clone().sub(sh);
     const dist = toHead.length();
-    const handDist = Math.min(move.armReach, Math.max(0.2, dist - this.def.headAt));
+    const handDist = Math.min(move.armReach * this.player.size, Math.max(0.2, dist - this.def.headAt));
     h.setTarget(sh.clone().add(toHead.clone().setLength(handDist)));
 
     // 3) 무기 방향: 어깨 → 머리 목표 쪽으로 부드럽게 (손가락을 뗐으면 살짝 세워 듦)

@@ -74,6 +74,11 @@ export class HandController {
     scene.add(this.marker);
   }
 
+  /** 팔이 닿는 거리 (몸이 크면 그만큼 김) */
+  private get reach() {
+    return move.armReach * this.player.size;
+  }
+
   get active() {
     return this.player.hands[this.player.activeSide];
   }
@@ -143,7 +148,7 @@ export class HandController {
       };
       aimPoint = surface.point.clone().addScaledVector(surface.normal, 0.08);
     } else {
-      const t = Math.max(0, shoulder.clone().sub(origin).dot(dir)) + move.armReach;
+      const t = Math.max(0, shoulder.clone().sub(origin).dot(dir)) + this.reach;
       aimPoint = origin.clone().addScaledVector(dir, t);
     }
     return { origin, dir, shoulder, target: this.clampReach(shoulder, aimPoint), surface, sx: x, sy: ay };
@@ -151,7 +156,7 @@ export class HandController {
 
   private clampReach(shoulder: THREE.Vector3, p: THREE.Vector3) {
     const off = p.clone().sub(shoulder);
-    if (off.length() > move.armReach) off.setLength(move.armReach);
+    if (off.length() > this.reach) off.setLength(this.reach);
     return shoulder.clone().add(off);
   }
 
@@ -167,7 +172,7 @@ export class HandController {
    * 3) 허리보다 높은 고정된 표면(벽·철봉) — 바닥은 쥐지 않음
    */
   private findGrab(a: Aim, ignoreReach = false): { body: RAPIER.RigidBody | null; point: THREE.Vector3 } | null {
-    const reachOk = (p: THREE.Vector3, extra = 0) => ignoreReach || a.shoulder.distanceTo(p) <= move.armReach + 0.3 + extra;
+    const reachOk = (p: THREE.Vector3, extra = 0) => ignoreReach || a.shoulder.distanceTo(p) <= this.reach + 0.3 + extra;
 
     const directBody = a.surface?.collider.parent();
     if (a.surface && directBody?.isDynamic() && !this.isHeld(directBody) && reachOk(a.surface.point)) {
@@ -220,7 +225,7 @@ export class HandController {
     }
     if (hold) return { body: null, point: hold };
 
-    const feetY = this.player.body.translation().y - 0.6;
+    const feetY = this.player.feetY;
     const parent = a.surface?.collider.parent();
     const isStatic = !parent || parent.isFixed();
     if (this.allowStatic() && a.surface && isStatic && a.surface.point.y > feetY + 0.6 && reachOk(a.surface.point)) {

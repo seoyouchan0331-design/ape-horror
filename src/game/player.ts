@@ -94,6 +94,18 @@ export class Player {
   private mantleUntil = 0;
   // 몸보다 작은 구로 바닥을 검사 (벽에 붙어 있을 때 벽을 바닥으로 착각하지 않게)
   private shapeBall = new RAPIER.Ball(RADIUS * 0.8);
+  /** 몸 크기 배율 (몬스터 2배, 기준 이미지 monster.png). 충돌체·팔 길이·어깨 위치가 모두 커짐 */
+  size = 1;
+  get radius() {
+    return RADIUS * this.size;
+  }
+  get half() {
+    return HALF * this.size;
+  }
+  /** 발바닥 높이 */
+  get feetY() {
+    return this.body.translation().y - this.half - this.radius;
+  }
 
   constructor(
     private world: RAPIER.World,
@@ -107,14 +119,7 @@ export class Player {
         .lockRotations()
         .setCcdEnabled(true),
     );
-    this.collider = world.createCollider(
-      RAPIER.ColliderDesc.capsule(HALF, RADIUS)
-        .setFriction(0)
-        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-        .setMass(move.playerMass)
-        .setCollisionGroups(PLAYER_GROUPS),
-      this.body,
-    );
+    this.collider = this.makeCollider();
     this.hands = { left: new Hand(world, this.body), right: new Hand(world, this.body) };
 
     this.buildMesh();
@@ -143,6 +148,34 @@ export class Player {
       };
     };
     this.arms = { left: mkArm('left'), right: mkArm('right') };
+  }
+
+  private makeCollider() {
+    return this.world.createCollider(
+      RAPIER.ColliderDesc.capsule(this.half, this.radius)
+        .setFriction(0)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setMass(move.playerMass * this.massScale)
+        .setCollisionGroups(PLAYER_GROUPS),
+      this.body,
+    );
+  }
+
+  /** 몸 크기 바꾸기 (판마다: 몬스터 2배, 생존자 1배). 충돌체를 새로 만들고 모양·손 길이도 맞춤 */
+  setSize(s: number) {
+    if (Math.abs(s - this.size) < 1e-3) return;
+    const p = this.body.translation();
+    const grow = (s - this.size) * (HALF + RADIUS);
+    this.size = s;
+    this.world.removeCollider(this.collider, false);
+    (this as { collider: RAPIER.Collider }).collider = this.makeCollider();
+    this.shapeBall = new RAPIER.Ball(this.radius * 0.8);
+    this.root.scale.setScalar(s);
+    for (const a of Object.values(this.arms)) a.armMesh.scale.set(s, 1, s);
+    for (const a of Object.values(this.arms)) a.handMesh.scale.setScalar(s);
+    for (const h of Object.values(this.hands)) h.scale = s;
+    // 커질 때 바닥에 박히지 않게 위로
+    if (grow > 0) this.body.setTranslation({ x: p.x, y: p.y + grow, z: p.z }, true);
   }
 
   private buildMesh() {
@@ -216,7 +249,7 @@ export class Player {
     // 1) 벽 확인: 이미 벽을 짚은 손이 있으면 그 벽 쪽으로, 아니면 이동 방향으로
     const wallArm = this.plantedWallArm();
     const wallDir = wallArm ? tmpV2.copy(wallArm.normal).negate() : dir;
-    const wall = this.rayHit(tmpV.set(pos.x, pos.y + 0.15, pos.z), wallDir, RADIUS + move.wallReach);
+    const wall = this.rayHit(tmpV.set(pos.x, pos.y + 0.15 * this.size, pos.z), wallDir, this.radius + move.wallReach * this.size);
     if (wall && Math.abs(wall.normal.y) < 0.5) {
       this.plant(arm, 'wall', wall.point, wall.normal);
       const scale = this.rhythm(side, now) * this.holdScale(side) * this.pushScale;
@@ -227,9 +260,9 @@ export class Player {
 
     // 2) 바닥 확인: 손 짚을 위치(몸 앞) 아래로 광선
     if (this.grounded) {
-      const reach = tmpV.set(pos.x, pos.y, pos.z).addScaledVector(dir, move.handReach);
-      const ground = this.rayHit(reach, tmpV2.set(0, -1, 0), 1.2);
-      const point = ground ? ground.point : new THREE.Vector3(pos.x, pos.y - HALF - RADIUS, pos.z);
+      const reach = tmpV.set(pos.x, pos.y, pos.z).addScaledVector(dir, move.handReach * this.size);
+      const ground = this.rayHit(reach, tmpV2.set(0, -1, 0), 1.2 * this.size);
+      const point = ground ? ground.point : new THREE.Vector3(pos.x, pos.y - this.half - this.radius, pos.z);
       this.plant(arm, 'ground', point, ground ? ground.normal : UP.clone());
       const scale = this.rhythm(side, now) * this.holdScale(side) * this.pushScale;
       this.groundPush(dir, scale);
@@ -345,13 +378,13 @@ export class Player {
     into.normalize();
 
     // 벽 꼭대기 찾기: 벽 안쪽 살짝 위에서 아래로 광선 → 손이 닿는 높이에 윗면이 있으면 넘어가기
-    const reachUp = move.armLength + 0.1;
+    const reachUp = (move.armLength + 0.1) * this.size;
     const probe = new THREE.Vector3().copy(wallPoint).addScaledVector(into, 0.25);
     probe.y = pos.y + reachUp;
-    const top = this.rayHit(probe, new THREE.Vector3(0, -1, 0), reachUp + HALF + RADIUS);
+    const top = this.rayHit(probe, new THREE.Vector3(0, -1, 0), reachUp + this.half + this.radius);
     if (top && top.normal.y > 0.7) {
       // 발이 윗면보다 조금 높아지는 데 필요한 속도 (v = √(2gh))
-      const feetY = pos.y - HALF - RADIUS;
+      const feetY = pos.y - this.half - this.radius;
       const h = Math.max(0, top.point.y - feetY + 0.2);
       const vy = Math.max(move.ledgeBoostUp, Math.sqrt(2 * move.gravity * h));
       this.body.setLinvel(
@@ -360,7 +393,7 @@ export class Player {
       );
       // 벽에 막혀 앞 속도가 사라지지 않도록, 넘어가는 동안 계속 앞으로 밀어 줌
       this.mantleDir.copy(into);
-      this.mantleGoal.copy(wallPoint).addScaledVector(into, RADIUS + 0.2);
+      this.mantleGoal.copy(wallPoint).addScaledVector(into, this.radius + 0.2);
       this.mantleUntil = performance.now() + 700;
       for (const a of Object.values(this.arms)) if (a.kind === 'wall') a.planted = false;
       return;
@@ -445,7 +478,7 @@ export class Player {
       { x: 0, y: -1, z: 0 },
       this.shapeBall,
       0,
-      HALF + RADIUS * 0.2 + 0.12,
+      this.half + this.radius * 0.2 + 0.12,
       false,
       undefined,
       QUERY_NO_HANDS,
@@ -463,7 +496,7 @@ export class Player {
     for (const arm of Object.values(this.arms)) {
       if (!arm.planted) continue;
       const shoulder = this.shoulderWorld(arm.side, tmpV);
-      const limit = arm.kind === 'wall' ? move.armLength + 0.4 : move.armLength;
+      const limit = (arm.kind === 'wall' ? move.armLength + 0.4 : move.armLength) * this.size;
       if (shoulder.distanceTo(arm.point) > limit) arm.planted = false;
     }
 
@@ -529,8 +562,8 @@ export class Player {
     if (!on) for (const h of Object.values(this.hands)) h.exitTouch();
   }
 
-  /** 몬스터 모습: 붉은 털 + 조금 더 큼 (기획서 7장 [가설]) */
-  setMonsterLook(on: boolean, scale = 1.25) {
+  /** 몬스터 모습: 붉은 털 (크기는 setSize) */
+  setMonsterLook(on: boolean) {
     if (!this.looks.length) {
       const mats = new Set<THREE.MeshStandardMaterial>();
       this.root.traverse((o) => {
@@ -547,7 +580,6 @@ export class Player {
       l.mat.color.setHex(l.color);
       if (on) l.mat.color.lerp(new THREE.Color(0x8a1010), 0.55);
     }
-    this.root.scale.setScalar(on ? scale : 1);
   }
 
   respawn(p: THREE.Vector3) {
@@ -568,7 +600,7 @@ export class Player {
   shoulderWorld(side: Side, out: THREE.Vector3) {
     // 화면용 모델(root)이 아니라 물리 몸 기준으로 계산: 그려지기 전에도 정확함
     const p = this.body.translation();
-    out.set(side === 'left' ? 0.3 : -0.3, 0.22, 0.05).applyAxisAngle(UP, this.facing);
+    out.set(side === 'left' ? 0.3 : -0.3, 0.22, 0.05).multiplyScalar(this.size).applyAxisAngle(UP, this.facing);
     return out.set(out.x + p.x, out.y + p.y, out.z + p.z);
   }
 
@@ -614,7 +646,7 @@ export class Player {
       const len = Math.max(0.01, d.length());
       arm.armMesh.position.copy(shoulder);
       arm.armMesh.quaternion.setFromUnitVectors(UP, d.normalize());
-      arm.armMesh.scale.set(1, len, 1);
+      arm.armMesh.scale.set(this.size, len, this.size);
       arm.handMesh.position.copy(arm.hand);
       arm.handMesh.quaternion.copy(this.root.quaternion);
       // 잃은 팔은 안 보임

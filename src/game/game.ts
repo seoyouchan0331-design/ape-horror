@@ -277,7 +277,7 @@ export async function startGame(app: HTMLElement) {
     $('st-state').textContent = stateNames[player.state];
     $('st-speed').textContent = Math.hypot(v.x, v.z).toFixed(1);
     // 발바닥 높이 (몸 중심 - 0.6m)
-    $('st-height').textContent = Math.max(0, player.body.translation().y - 0.6).toFixed(1);
+    $('st-height').textContent = Math.max(0, player.feetY).toFixed(1);
     $('st-rhythm').hidden = !move.rhythmEnabled;
     $('st-mult').textContent = `x${player.multiplier.toFixed(2)}`;
     $('st-int').textContent = player.lastInterval ? `${Math.round(player.lastInterval)} ms` : '-';
@@ -479,6 +479,7 @@ export async function startGame(app: HTMLElement) {
     const follow = round!.cameraTarget();
     rig.exclude = follow ? follow.body : player.body;
     // 1인칭은 내 몸으로 다닐 때만 (잡혔거나 관전 중이면 잠깐 3인칭)
+    rig.scale = follow ? (follow.size ?? 1) : player.size; // 몬스터(2배)면 눈 높이·카메라 거리도 커짐
     const fp = rig.firstPerson;
     if (follow) rig.firstPerson = false;
     player.hideBody = rig.firstPerson;

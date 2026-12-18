@@ -13,6 +13,8 @@ export class CameraRig {
   yaw = 0;
   /** 1인칭 (기획서 1장: 기본 3인칭, 1인칭은 옵션). 눈 위치에서 바라봄 */
   firstPerson = false;
+  /** 따라가는 몸의 크기 배율 (몬스터 2배): 눈 높이·카메라 거리 */
+  scale = 1;
   pitch = 0.28;
   private pivot = new THREE.Vector3();
   private first = true;
@@ -44,7 +46,7 @@ export class CameraRig {
 
     if (this.firstPerson) {
       // 눈 위치(머리 높이, 살짝 앞)에서 시점 방향을 봄. pitch가 클수록 아래를 봄 (3인칭과 같은 손가락 방향)
-      const eye = target.clone().add(new THREE.Vector3(0, 0.5, 0)).addScaledVector(this.forward(), 0.12);
+      const eye = target.clone().add(new THREE.Vector3(0, 0.5 * this.scale, 0)).addScaledVector(this.forward(), 0.12 * this.scale);
       if (this.first) this.first = false;
       this.pivot.copy(eye);
       this.camera.position.copy(eye);
@@ -58,7 +60,7 @@ export class CameraRig {
       return;
     }
     const right = this.right();
-    const desiredPivot = target.clone().add(new THREE.Vector3(0, 0.45, 0)).addScaledVector(right, move.cameraShoulder);
+    const desiredPivot = target.clone().add(new THREE.Vector3(0, 0.45 * this.scale, 0)).addScaledVector(right, move.cameraShoulder * this.scale);
     if (this.first) {
       this.pivot.copy(desiredPivot);
       this.first = false;
@@ -75,7 +77,7 @@ export class CameraRig {
     off.normalize();
 
     // 벽에 막히면 카메라를 앞으로 당김
-    let dist = move.cameraDistance;
+    let dist = move.cameraDistance * (0.4 + 0.6 * this.scale);
     const ray = new RAPIER.Ray(
       { x: this.pivot.x, y: this.pivot.y, z: this.pivot.z },
       { x: off.x, y: off.y, z: off.z },
