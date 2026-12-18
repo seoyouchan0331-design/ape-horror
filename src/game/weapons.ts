@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { gore } from './gore';
+import { abilities, pushOut } from './abilities';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Gesture } from '../input/touch';
@@ -294,6 +295,23 @@ export class WeaponSystem {
   private get strongSpeed() {
     return move.strongHitSpeed * this.strongScale;
   }
+  /** 무기 머리 속도 벡터 (m/s) */
+  private headVel = new THREE.Vector3();
+  /** 집게로 문 시간 (초) — 오래 물수록 세게 조임 */
+  private clampSec = 0;
+  private nextCrunch = 0;
+  private lastSlam = -1e9;
+  private downPeak = 0;
+  /**
+   * 망치로 바닥을 세게 내려찍음 (충격파). 기본: 연습장 인형을 날림.
+   * 술래 판(round.ts)이 바꿔 끼워서 달리는 생존자도 넘어뜨림.
+   */
+  onSlam: (at: THREE.Vector3) => void = (at) => {
+    for (const r of this.ragdolls()) {
+      if (!r.active) continue;
+      for (const p of Object.values(r.parts)) if (p.body.isEnabled()) pushOut(p.body, at, move.hammerSlamRadius, move.hammerSlamPush);
+    }
+  };
   /** 이번 한 번의 휘두름에서 이미 관절을 잘랐는지 — 한 번에 하나만 자름 (멈추거나 손 떼면 초기화) */
   private strokeCut = false;
 
@@ -371,6 +389,7 @@ export class WeaponSystem {
     this.dir.copy(this.forwardFlat()).add(UP).normalize();
     this.edge.copy(this.forwardFlat());
     this.prevHead = null;
+    this.headVel.set(0, 0, 0);
     this.prevSeg = null;
     this.finger = null;
     this.fx.weaponDraw();
@@ -544,12 +563,12 @@ export class WeaponSystem {
     if (!h) {
       this.prevSeg = null;
       this.prevHead = null;
+      this.headVel.set(0, 0, 0);
+    this.headVel.set(0, 0, 0);
       return;
     }
     this.clock += dt * 1000;
     h.driven = true;
-
-    if (this.clamped) this.clamped.part.owner.damage(this.clamped.part, move.clawDamage * dt);
 
     // 1) 무기 머리 목표: 손가락(u, v) + 자동 깊이(w)
     const sh = this.shoulder();
@@ -581,6 +600,7 @@ export class WeaponSystem {
     desired.normalize();
     this.dir.lerp(desired, 1 - Math.exp(-move.weaponTurnRate * dt)).normalize();
     this.updateEdge(h, dt);
+    this.abilityUpdate(h, dt);
 
     // 4) 판정: 지난 단계 → 지금 무기 위치 사이를 훑음
     const seg = this.whole(h);
@@ -591,11 +611,77 @@ export class WeaponSystem {
     this.prevSeg = seg;
   }
 
+  /**
+   * 몬스터 능력 (8단계):
+   * - 창: 꽂은 채로 무기를 움직이면 그대로 들려 다님. 꽂은 채 벽에 세게 대면 벽에 박아 고정.
+   * - 집게: 문 동안 피해가 점점 세짐(으스러뜨림). 문 채 세게 당기면 그 부위를 뜯어냄.
+   * - 망치: 머리로 바닥을 세게 내려찍으면 충격파.
+   */
+  private abilityUpdate(h: Hand, dt: number) {
+    // 창: 벽에 박기
+    if (this.impaled && this.headSpeed >= move.spearPinSpeed) {
+      const from = h.position.addScaledVector(this.dir, Math.max(0.2, this.def.length - 0.45));
+      const ray = new RAPIER.Ray(from, this.dir);
+      const hit = this.world.castRay(ray, 0.5, true, RAPIER.QueryFilterFlags.ONLY_FIXED);
+      if (hit) {
+        const at = from.clone().addScaledVector(this.dir, Math.max(0, hit.timeOfImpact - 0.06));
+        const part = this.impaled.part;
+        this.unimpale();
+        abilities()?.pin(part, at);
+        this.markHit(part, `창: ${part.name} 벽에 박음`, true);
+      }
+    }
+    // 집게: 조이기 + 뜯어내기
+    if (this.clamped) {
+      const p = this.clamped.part;
+      this.clampSec += dt;
+      const mul = Math.min(move.clawRampMax, 1 + this.clampSec * move.clawRamp);
+      p.owner.damage(p, move.clawDamage * mul * dt);
+      if (this.clampSec >= this.nextCrunch) {
+        this.nextCrunch = this.clampSec + Math.max(0.18, 0.7 / mul);
+        const t = p.body.translation();
+        this.fx.squish(new THREE.Vector3(t.x, t.y, t.z), 0.3 + 0.15 * mul);
+        p.flashUntil = performance.now() + 60;
+      }
+      if (this.clamped && p.attached && p.name !== 'torso' && !p.destroyed) {
+        const away = this.head(h).sub(p.owner.jointPoint(p));
+        // 몸 전체를 끌고 가는 건 빼고, 몸통에서 멀어지는 속도만 셈
+        const tv = p.owner.parts.torso.body.linvel();
+        const rel = this.headVel.clone().sub(new THREE.Vector3(tv.x, tv.y, tv.z));
+        if (away.lengthSq() > 1e-6 && rel.dot(away.normalize()) >= move.clawTearSpeed) {
+          const jp = p.owner.jointPoint(p);
+          p.owner.detach(p, 'pull');
+          this.fx.snap(jp);
+          this.feel(p, jp, true, 1);
+          this.markHit(p, `집게: ${p.name} 뜯어냄`, true);
+        }
+      }
+    }
+    // 망치: 바닥 내려찍기
+    // 바닥 가까이서는 손이 느려지므로, 방금 전(약 0.15초)까지의 가장 빠른 내려오는 속도로 셈
+    this.downPeak = Math.max(this.downPeak * Math.exp(-dt * 7), -this.headVel.y);
+    if (this.def.crushMul >= 1 && this.clock - this.lastSlam >= move.hammerSlamCooldownMs && this.downPeak >= move.hammerSlamSpeed) {
+      const head = this.head(h);
+      const feet = this.player.feetY;
+      if (head.y <= feet + 0.3) {
+        this.downPeak = 0;
+        this.lastSlam = this.clock;
+        const at = new THREE.Vector3(head.x, feet, head.z);
+        this.fx.slam(at, 1.5);
+        this.fx.crunchBig(at);
+        this.onSlam(at);
+        this.lastEvent = '망치: 내려찍기 충격파';
+        this.events.push(this.lastEvent);
+      }
+    }
+  }
+
   /** 날 방향: 무기 머리가 움직이는 쪽 (휘두르는 쪽으로 날이 섬) */
   private updateEdge(h: Hand, dt: number) {
     const head = this.head(h);
     if (this.prevHead) {
       const v = head.clone().sub(this.prevHead).divideScalar(dt);
+      this.headVel.copy(v);
       this.headSpeed = v.length();
       v.addScaledVector(this.dir, -v.dot(this.dir));
       if (v.length() > 1.5) this.edge.lerp(v.normalize(), 1 - Math.exp(-25 * dt));
@@ -761,6 +847,8 @@ export class WeaponSystem {
           this.strike(t.p, strength, move.clawDamage * 0.3, '집게', t.q);
           if (!t.p.destroyed) {
             this.clamped = { part: t.p, joint: this.attach(this.hand!, t.p, t.q) };
+            this.clampSec = 0;
+            this.nextCrunch = 0.3;
             this.fx.grab();
             this.lastEvent = `집게: ${t.p.name} 물음`;
           }

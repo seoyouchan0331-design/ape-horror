@@ -4,6 +4,7 @@ import { move } from '../config/movement';
 import type { Hand } from './hand';
 import type { Prop } from './props';
 import { gore } from './gore';
+import { abilities } from './abilities';
 
 /**
  * 부위 분리 인형 (기획서 6.1~6.2, 개발 3단계).
@@ -196,6 +197,7 @@ export class Ragdoll {
   /** 처음 상태로: 모든 부위 붙이고 내구도 채우고 서 있는 자세로 */
   reset(at = this.home) {
     gore()?.clearDoll(this);
+    abilities()?.unpinDoll(this);
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       const s = SHAPES[name];
@@ -242,6 +244,7 @@ export class Ragdoll {
    * 떨어진 부위(잃은 팔·다리)는 맵에 그대로 남음.
    */
   stow() {
+    abilities()?.unpinDoll(this);
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       if (!p.attached) continue;
@@ -257,6 +260,7 @@ export class Ragdoll {
 
   /** stow()로 치운 인형을 at 위치에 서 있는 자세로 다시 꺼냄 (잃은 부위·내구도는 그대로) */
   restand(at: THREE.Vector3, vel?: { x: number; y: number; z: number }) {
+    abilities()?.unpinDoll(this);
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       if (!p.attached) continue;

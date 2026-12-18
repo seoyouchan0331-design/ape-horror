@@ -148,6 +148,28 @@ const defs = {
   bluntDamage: { label: '주 용도가 아닌 공격의 피해 (예: 망치로 베기)', group: '무기', min: 0, max: 200, step: 5, def: 15 },
   clawDamage: { label: '집게: 물고 있는 동안 초당 피해', group: '무기', min: 0, max: 300, step: 5, def: 70 },
 
+  // ---- 몬스터 종류·능력 (8단계, 기준 그림 monsters_lineup.png) ----
+  butcherSpeed: { label: '도살자(식칼): 속도 배율', group: '몬스터 종류', min: 0.5, max: 2, step: 0.05, def: 1.15 },
+  butcherSize: { label: '도살자: 크기 배율 (몬스터 크기 기준)', group: '몬스터 종류', min: 0.6, max: 1.5, step: 0.05, def: 0.85 },
+  skewerSpeed: { label: '꼬챙이(창): 속도 배율', group: '몬스터 종류', min: 0.5, max: 2, step: 0.05, def: 0.97 },
+  skewerSize: { label: '꼬챙이: 크기 배율', group: '몬스터 종류', min: 0.6, max: 1.5, step: 0.05, def: 1.05 },
+  skewerReach: { label: '꼬챙이: AI가 잡는 거리 더하기 (m, 팔이 김)', group: '몬스터 종류', min: 0, max: 2, step: 0.1, def: 0.7 },
+  crusherSpeed: { label: '분쇄자(망치): 속도 배율', group: '몬스터 종류', min: 0.5, max: 2, step: 0.05, def: 0.85 },
+  crusherSize: { label: '분쇄자: 크기 배율', group: '몬스터 종류', min: 0.6, max: 1.5, step: 0.05, def: 1.15 },
+  pincherSpeed: { label: '집게손(집게): 속도 배율', group: '몬스터 종류', min: 0.5, max: 2, step: 0.05, def: 1 },
+  pincherSize: { label: '집게손: 크기 배율', group: '몬스터 종류', min: 0.6, max: 1.5, step: 0.05, def: 1 },
+  spearPinSpeed: { label: '창: 꽂은 채 이 속도(m/s) 이상으로 벽에 대면 벽에 박음', group: '몬스터 능력', min: 0.5, max: 10, step: 0.5, def: 1.5 },
+  spearPinDps: { label: '창: 벽에 박힌 생존자 몸통 초당 피해 (피 흘림)', group: '몬스터 능력', min: 0, max: 100, step: 1, def: 12 },
+  spearPinSec: { label: '창: 벽에 박혀 있는 최대 시간 (초)', group: '몬스터 능력', min: 2, max: 60, step: 1, def: 25 },
+  clawTearSpeed: { label: '집게: 물고 이 속도(m/s) 이상으로 당기면 그 부위를 뜯어냄', group: '몬스터 능력', min: 0.5, max: 15, step: 0.5, def: 3 },
+  clawRamp: { label: '집게: 물고 있을수록 피해가 1초에 이만큼 세짐 (배)', group: '몬스터 능력', min: 0, max: 5, step: 0.1, def: 1.2 },
+  clawRampMax: { label: '집게: 피해 최대 배율 (으스러뜨림)', group: '몬스터 능력', min: 1, max: 8, step: 0.5, def: 4 },
+  hammerSlamSpeed: { label: '망치: 머리가 이 속도(m/s) 이상으로 바닥을 찍으면 충격파', group: '몬스터 능력', min: 1, max: 20, step: 0.5, def: 4.5 },
+  hammerSlamRadius: { label: '망치: 충격파 반경 (m)', group: '몬스터 능력', min: 1, max: 10, step: 0.5, def: 4.5 },
+  hammerSlamPush: { label: '망치: 충격파 세기 (날려 보내는 속도 m/s)', group: '몬스터 능력', min: 0, max: 20, step: 0.5, def: 6 },
+  hammerSlamCooldownMs: { label: '망치: 충격파 다시 쓰기까지 (ms)', group: '몬스터 능력', min: 0, max: 10000, step: 100, def: 2500 },
+  aiSlamRange: { label: 'AI 분쇄자: 생존자가 이 거리(m) 안이면 내려찍음', group: '몬스터 능력', min: 1, max: 8, step: 0.5, def: 3.5 },
+
   // ---- 화면 (성능) ----
   renderScale: { label: '화질 (화면 해상도 배율, 낮을수록 빠름·흐림. iPad 레티나는 최대 2)', group: '화면', min: 0.5, max: 2, step: 0.25, def: 1.25 },
   showFps: { label: 'FPS 표시 (0=끔 / 1=켬)', group: '화면', min: 0, max: 1, step: 1, def: 1 },

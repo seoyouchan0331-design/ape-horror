@@ -17,6 +17,7 @@ import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 import { Round } from './round';
 import { buildFacility } from './facility';
 import { Ambience } from './ambience';
+import { Abilities } from './abilities';
 import { Gore } from './gore';
 
 const FIXED_DT = 1 / 60;
@@ -141,6 +142,7 @@ export async function startGame(app: HTMLElement) {
   const allHands = () => (round ? [...handList, ...round.aiHands] : handList);
   const rig = new CameraRig(world, player.body);
   const goreFx = new Gore(scene, world, rig.camera, fx);
+  const powers = new Abilities(world, fx); // 몬스터 능력 (벽에 박기 등)
 
   const resize = () => {
     const w = window.innerWidth;
@@ -431,7 +433,7 @@ export async function startGame(app: HTMLElement) {
         .join('');
     }
     const roleEl = $('rd-role');
-    roleEl.innerHTML = r.iAmMonster ? `너는 몬스터 <small>무기: ${weapons!.label} · R</small>` : '너는 생존자 <small>숨고 도망쳐!</small>';
+    roleEl.innerHTML = r.iAmMonster ? `너는 ${r.monsterInfo.name} <small>${r.monsterInfo.hint} · R 무기</small>` : '너는 생존자 <small>숨고 도망쳐!</small>';
     roleEl.className = `role ${r.iAmMonster ? 'monster' : 'survivor'}`;
     const me = r.me;
     const myState = me.role === 'survivor' ? { free: '', caught: '잡혔어요!', down: '쓰러짐 — 곧 일어나요', dead: '죽음 — 몬스터 시점으로 관전 중' }[me.life] : '';
@@ -440,7 +442,7 @@ export async function startGame(app: HTMLElement) {
 
     // 가운데 큰 글자 (판 시작·숨는 시간)
     let big = '';
-    if (r.phase === 'intro') big = r.iAmMonster ? '이번 판 몬스터는…<br/><b>나!</b>' : `이번 판 몬스터는…<br/><b>${r.monster!.name}</b>`;
+    if (r.phase === 'intro') big = r.iAmMonster ? `이번 판 몬스터는…<br/><b>나! (${r.monsterInfo.name})</b><br/><small>${r.monsterInfo.hint}</small>` : `이번 판 몬스터는…<br/><b>${r.monster!.name} (${r.monsterInfo.name})</b>`;
     else if (r.phase === 'hide' && !r.iAmMonster) big = `숨어라!<br/><b>${left}</b>초 뒤 몬스터가 풀려나요`;
     center.hidden = !big;
     if (big) center.innerHTML = big;
@@ -455,7 +457,7 @@ export async function startGame(app: HTMLElement) {
         const rows = [...survivors, r.monster!]
           .map((p) => {
             const mon = p.role === 'monster';
-            const badge = mon ? '몬스터' : p.life === 'dead' ? '사망' : '생존';
+            const badge = mon ? r.monsterInfo.name : p.life === 'dead' ? '사망' : '생존';
             const stat = mon ? `처치 ${p.kills}` : p.life === 'dead' ? p.deathReason : '살아남음';
             return `<div class="res-row${mon ? ' monster' : ''}${p.life === 'dead' ? ' dead' : ''}${p.isMe ? ' me' : ''}">
               <span class="face">${mon ? FACE_MONSTER : FACE_SURVIVOR}</span><span class="nm">${p.name}</span>
@@ -488,7 +490,7 @@ export async function startGame(app: HTMLElement) {
   const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
 
   // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, round, goreFx, fixedStep: (n: number) => fixedStep(n), THREE } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, round, goreFx, powers, fixedStep: (n: number) => fixedStep(n), THREE } });
 
   /** 물리 한 단계 (1/60초) */
   function fixedStep(now: number) {
@@ -496,6 +498,7 @@ export async function startGame(app: HTMLElement) {
     net.fixedUpdate();
     player.fixedUpdate(FIXED_DT, now);
     round!.fixedUpdate(FIXED_DT, now); // 판 흐름 + AI 유인원
+    powers.fixedUpdate(FIXED_DT);
     const dolls = allDolls();
     const hs = allHands();
     for (const d of dolls) d.fixedUpdate(FIXED_DT, hs);

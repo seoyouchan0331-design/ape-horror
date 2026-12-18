@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { MONSTERS } from './monsters';
+import type { WeaponKind } from './weapons';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { Hand } from './hand';
@@ -76,6 +78,9 @@ export class Player {
   private looks: { mat: THREE.MeshStandardMaterial; color: number }[] = [];
   /** 몬스터일 때만 보이는 부품 (빛나는 눈, 이빨 입, 성난 눈썹, 우람한 어깨, 등 가시) */
   private monsterBits = new THREE.Group();
+  /** 몬스터 종류별 부품 (기준 그림 monster_*.png) */
+  private kindBits = {} as Record<WeaponKind, THREE.Group>;
+  private monsterKind: WeaponKind | null = null;
   private monsterLook = false;
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
@@ -257,6 +262,46 @@ export class Player {
       sp.rotation.x = -1.15;
       g.add(sp);
     }
+    // ---- 종류별 부품 (8단계) ----
+    const kind = (k: WeaponKind) => {
+      const kg = new THREE.Group();
+      kg.visible = false;
+      g.add(kg);
+      this.kindBits[k] = kg;
+      return (w: number, h: number, d: number, color: number, x: number, y: number, z: number, basic = false) => {
+        const m = box(w, h, d, color, x, y, z, basic);
+        g.remove(m);
+        kg.add(m);
+        return m;
+      };
+    };
+    const bz = RADIUS * 0.85 + 0.052; // 배 앞면
+    // 도살자: 배에 피 얼룩
+    const bu = kind('cleaver');
+    bu(0.16, 0.12, 0.01, 0x8a0e0e, -0.06, -0.12, bz);
+    bu(0.1, 0.2, 0.01, 0x7a0a0a, 0.09, -0.02, bz);
+    bu(0.07, 0.07, 0.01, 0x8a0e0e, -0.1, 0.08, bz);
+    // 꼬챙이: 머리 뒤부터 등까지 큰 가시 줄
+    kind('spear');
+    const skMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2e, flatShading: true });
+    skMat.userData.fixed = true;
+    for (const [y, h, z] of [[0.66, 0.2, -0.16], [0.54, 0.24, -0.26], [0.34, 0.26, -0.34], [0.16, 0.22, -0.34], [0.0, 0.17, -0.32]]) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.05, h, 4), skMat);
+      sp.position.set(0.06, y, z);
+      sp.rotation.set(-1.0, 0, -0.35);
+      this.kindBits.spear.add(sp);
+    }
+    // 분쇄자: 어깨·팔꿈치 쪽 녹슨 붉은 판
+    const cr = kind('hammer');
+    for (const sx of [-1, 1]) {
+      cr(0.2, 0.14, 0.28, 0x9e3526, sx * 0.3, 0.3, -0.03).rotation.z = -sx * 0.32;
+      cr(0.1, 0.12, 0.1, 0x9e3526, sx * 0.2, 0.42, 0.12).rotation.z = -sx * 0.5;
+    }
+    cr(0.26, 0.1, 0.16, 0x9e3526, 0, 0.36, -0.24);
+    // 집게손: 이마에 작은 눈 2개 더 + 가슴에 할퀸 흉터
+    const pi = kind('claw');
+    for (const sx of [-1, 1]) pi(0.03, 0.03, 0.02, 0xff2a14, sx * 0.04, 0.62, 0.21, true);
+    for (const [x, y] of [[-0.06, -0.02], [0.0, -0.06], [0.06, -0.1]]) pi(0.025, 0.2, 0.01, 0x7a2a22, x, y, bz).rotation.z = -0.6;
     g.visible = false;
     this.root.add(g);
   }
@@ -623,8 +668,10 @@ export class Player {
   }
 
   /** 몬스터 모습: 검붉은 털 + 빛나는 눈·이빨·가시·손톱, 굵은 팔 (크기는 setSize) */
-  setMonsterLook(on: boolean) {
+  setMonsterLook(on: boolean, kind: WeaponKind | null = null) {
     this.monsterLook = on;
+    this.monsterKind = on ? kind : null;
+    for (const [k, kg] of Object.entries(this.kindBits)) kg.visible = k === this.monsterKind;
     this.monsterBits.visible = on;
     for (const a of Object.values(this.arms)) a.claws.visible = on;
     if (!this.looks.length) {
@@ -641,8 +688,10 @@ export class Player {
     }
     for (const l of this.looks) {
       l.mat.color.setHex(l.color);
-      if (on) l.mat.color.lerp(new THREE.Color(0x6a0c0c), 0.68);
+      if (on) l.mat.color.lerp(new THREE.Color(kind ? MONSTERS[kind].tint : 0x6a0c0c), kind ? MONSTERS[kind].mix : 0.68);
     }
+    // 분쇄자: 돌처럼 갈라진 회색 주먹
+    if (on && kind === 'hammer') for (const a of Object.values(this.arms)) (a.handMesh.material as THREE.MeshStandardMaterial).color.setHex(0x6a6661);
   }
 
   respawn(p: THREE.Vector3) {

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { gore } from './gore';
+import { MONSTERS } from './monsters';
+import { abilities, pushOut } from './abilities';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { Player, HALF, RADIUS, type PlayerFeedback, type Side } from './player';
@@ -101,6 +103,7 @@ export class Round {
   private aiWeapon: THREE.Group | null = null;
   private aiWeaponKind: WeaponKind = 'cleaver';
   private swingUntil = 0;
+  private aiSlamReady = 0;
   /** 나에게 보여 줄 짧은 알림 */
   notice = '';
   noticeUntil = 0;
@@ -249,6 +252,39 @@ export class Round {
     w.extraTargets = () =>
       this.iAmMonster && this.phase === 'hunt' ? this.survivors.filter((p) => p.life === 'free').map((p) => this.posOf(p)) : [];
     w.beforeJudge = (prev, now, speed) => this.weaponVsRunners(prev, now, speed);
+    const practiceSlam = w.onSlam;
+    w.onSlam = (at) => (this.active ? this.shockwave(at) : practiceSlam(at));
+  }
+
+  /** 이번 판 몬스터 종류 (= 무기 종류) */
+  get monsterKind(): WeaponKind {
+    return this.aiWeaponKind;
+  }
+  get monsterInfo() {
+    return MONSTERS[this.aiWeaponKind];
+  }
+
+  /**
+   * 분쇄자 망치 내려찍기 충격파 (나·AI 똑같이): 반경 안의 달리는 생존자는 넘어져 인형이 되고,
+   * 인형·물건은 바깥·위로 날아감.
+   */
+  private shockwave(at: THREE.Vector3) {
+    if (this.phase !== 'hunt') return;
+    const R = move.hammerSlamRadius;
+    const now = performance.now();
+    for (const p of this.survivors) {
+      if (p.life !== 'free' || this.posOf(p).distanceTo(at) > R) continue;
+      this.toDoll(p);
+      p.life = 'down';
+      p.releasedAt = now;
+      if (p.isMe) this.say('충격파에 넘어졌어요!', 2000);
+    }
+    for (const p of this.list) {
+      if (!p.doll.active) continue;
+      for (const part of Object.values(p.doll.parts)) if (part.body.isEnabled()) pushOut(part.body, at, R, move.hammerSlamPush);
+    }
+    const mb = this.monster?.ape.body.handle;
+    for (const g of this.d.grabbables) if (g.body.isEnabled() && g.body.isDynamic() && g.body.handle !== mb) pushOut(g.body, at, R, move.hammerSlamPush);
   }
 
   /** 내가 몬스터일 때 자유로운 생존자 몸: 조준 보조 반경을 넓히고 팔 닿는 거리를 늘림 */
@@ -316,6 +352,7 @@ export class Round {
   private newRound(now: number) {
     this.roundNo++;
     gore()?.clearWorld();
+    abilities()?.clear();
     this.ensurePool(Math.round(move.aiCount));
     this.releaseAiHold();
     this.d.weapons.putAway();
@@ -341,8 +378,9 @@ export class Round {
       p.ape.setActive(true);
       p.ape.armLost = { left: false, right: false };
       this.applyPower(p);
-      p.ape.setMonsterLook(p.role === 'monster');
-      p.ape.setSize(p.role === 'monster' ? move.monsterSize : 1); // 기준 이미지: 몬스터는 생존자보다 훨씬 큼 (사용자 결정 2배)
+      p.ape.setMonsterLook(p.role === 'monster', this.aiWeaponKind);
+      // 몬스터 크기 = 기본 몬스터 크기 × 종류별 배율 (도살자 작음, 분쇄자 큼)
+      p.ape.setSize(p.role === 'monster' ? move.monsterSize * this.monsterInfo.size() : 1); // 기준 이미지: 몬스터는 생존자보다 훨씬 큼 (사용자 결정 2배)
       let at: THREE.Vector3;
       if (p.role === 'monster') at = this.monsterSpawn.clone();
       else {
@@ -377,7 +415,7 @@ export class Round {
   /** 몬스터 능력치 (나·AI 똑같이): 빠름·힘·몸무게. 생존자는 기본값 */
   private applyPower(p: Participant) {
     const m = p.role === 'monster';
-    p.ape.pushScale = m ? move.monsterPower : 1;
+    p.ape.pushScale = m ? move.monsterPower * this.monsterInfo.speed() : 1;
     p.ape.jumpScale = m ? move.monsterJumpScale : 1;
     p.ape.massScale = m ? move.monsterMassScale : 1;
     p.ape.holdSlows = !m || move.monsterHoldSlow >= 1;
@@ -462,6 +500,7 @@ export class Round {
     if (!m) return false;
     const hands = [m.ape.hands.left, m.ape.hands.right];
     if (hands.some((h) => h.hold === 'object' && p.doll.partOf(h.heldBody))) return true;
+    if (abilities()?.isPinned(p.doll)) return true; // 창으로 벽에 박힘: 못 일어남
     if (m.isMe) {
       const w = this.d.weapons;
       if (w.impaledPart?.owner === p.doll || w.clampedPart?.owner === p.doll) return true;
@@ -821,7 +860,19 @@ export class Round {
     if (target) {
       m.lastSeen = this.posOf(target);
       m.goal = null;
-      if (td <= move.aiCatchRange + (m.ape.size - 1) * RADIUS) {
+      // 분쇄자: 가까이 오면 바닥을 내려찍어 넘어뜨림
+      if (this.aiWeaponKind === 'hammer' && target.life === 'free' && td <= move.aiSlamRange && now >= this.aiSlamReady) {
+        this.aiSlamReady = now + move.hammerSlamCooldownMs * 1.6;
+        this.swingUntil = now + 300;
+        const fwd = m.ape.forward(new THREE.Vector3());
+        const at = mPos.clone().addScaledVector(fwd, 1.2 * m.ape.size);
+        at.y = m.ape.feetY;
+        this.d.fx.slam(at, 1.5);
+        this.d.fx.crunchBig(at);
+        this.shockwave(at);
+      }
+      const reach = move.aiCatchRange + (m.ape.size - 1) * RADIUS + (this.aiWeaponKind === 'spear' ? move.skewerReach : 0);
+      if (td <= reach) {
         this.aiCatch(m, target, now);
         return;
       }
@@ -859,7 +910,7 @@ export class Round {
     m.lastSeen = null;
   }
 
-  /** AI 몬스터 처치: 무기 종류대로 (식칼=목 절단, 망치=머리 파손, 창·집게=몸통 파손) */
+  /** AI 몬스터 처치: 무기 종류대로 (식칼=목 절단, 망치=머리 파손, 집게=머리 뜯기, 창=몸통 파손) */
   private aiKill(s: Participant) {
     if (s.life === 'dead') return;
     gore()?.setWeapon(this.aiWeaponKind);
@@ -873,7 +924,12 @@ export class Round {
   private aiKillInner(s: Participant) {
     const doll = s.doll;
     let part: Part;
-    if (this.aiWeaponKind === 'cleaver' && doll.parts.head.attached) {
+    if (this.aiWeaponKind === 'claw' && doll.parts.head.attached) {
+      // 집게손: 머리를 물고 뜯어냄
+      part = doll.parts.head;
+      doll.detach(part, 'pull');
+      this.d.fx.snap(doll.torsoPos());
+    } else if (this.aiWeaponKind === 'cleaver' && doll.parts.head.attached) {
       part = doll.parts.head;
       doll.detach(part, 'cut');
     } else if (this.aiWeaponKind === 'hammer' && doll.parts.head.attached) {
