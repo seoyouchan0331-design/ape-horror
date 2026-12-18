@@ -77,7 +77,7 @@ export class Player {
   private apeVis: THREE.Group | null = null;
   private monVis: THREE.Group | null = null;
   private monsterLook = false;
-  private armVis: Record<Side, { ape: THREE.Object3D; mon: THREE.Object3D; apeHand: THREE.Object3D; monHand: THREE.Object3D; handTints: THREE.MeshLambertMaterial[] }> | null = null;
+  private armVis: Record<Side, { mon: THREE.Object3D; monHand: THREE.Object3D; handTints: THREE.MeshLambertMaterial[] }> | null = null;
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
   grounded = false;
@@ -157,22 +157,13 @@ export class Player {
     onModels((m) => this.useModels(m));
   }
 
-  /** Blender 모델로 바꿔 입기 (상자 모양은 지움, 팔·손 상자는 안 보이게만) */
+  /**
+   * 몬스터는 Blender 모델(monster.glb)로. 유인원은 원래 상자 모양 그대로 (사용자 결정: 상자 모양이 더 나음).
+   * 원래 상자 부품은 apeVis 묶음으로 옮겨서 몬스터일 때 숨김.
+   */
   private useModels(m: ModelSet) {
-    for (const c of [...this.root.children]) this.root.remove(c);
     const ape = new THREE.Group();
-    const put = (name: string, x: number, y: number, z: number) => {
-      const src = m.ape[name];
-      if (!src) return;
-      const o = cloneModel(src).obj;
-      o.position.set(x, y, z);
-      ape.add(o);
-    };
-    // 인형 부위와 같은 배치 (ragdoll.ts SHAPES), 발바닥이 몸 바닥에 닿게 0.05 내림
-    put('torso', 0, -0.05, 0);
-    put('head', 0, 0.43, 0.02);
-    put('legL', 0.13, -0.48, 0);
-    put('legR', -0.13, -0.48, 0);
+    for (const c of [...this.root.children]) ape.add(c);
     const mon = new THREE.Group();
     if (m.monster.body) mon.add(cloneModel(m.monster.body).obj);
     this.root.add(ape, mon);
@@ -181,16 +172,12 @@ export class Player {
     const vis = {} as NonNullable<typeof this.armVis>;
     for (const side of ['left', 'right'] as Side[]) {
       const a = this.arms[side];
-      (a.armMesh.material as THREE.Material).visible = false;
-      (a.handMesh.material as THREE.Material).visible = false;
-      const apeArm = cloneModel(m.ape.arm).obj;
       const monArm = cloneModel(m.monster.arm).obj;
-      const apeHand = cloneModel(m.ape.hand);
       const monHand = cloneModel(m.monster.hand);
       if (side === 'right') monHand.obj.scale.x *= -1; // 갈고리 엄지가 안쪽으로
-      a.armMesh.add(apeArm, monArm);
-      a.handMesh.add(apeHand.obj, monHand.obj);
-      vis[side] = { ape: apeArm, mon: monArm, apeHand: apeHand.obj, monHand: monHand.obj, handTints: [...apeHand.tints, ...monHand.tints].map((t) => t.mat) };
+      a.armMesh.add(monArm);
+      a.handMesh.add(monHand.obj);
+      vis[side] = { mon: monArm, monHand: monHand.obj, handTints: monHand.tints.map((t) => t.mat) };
     }
     this.armVis = vis;
     this.setMonsterLook(this.monsterLook);
@@ -612,8 +599,11 @@ export class Player {
   setMonsterLook(on: boolean) {
     this.monsterLook = on;
     if (this.armVis) {
-      for (const v of Object.values(this.armVis)) {
-        v.ape.visible = v.apeHand.visible = !on;
+      for (const side of ['left', 'right'] as Side[]) {
+        const v = this.armVis[side];
+        const a = this.arms[side];
+        (a.armMesh.material as THREE.Material).visible = !on; // 원래 유인원 팔·손 상자
+        (a.handMesh.material as THREE.Material).visible = !on;
         v.mon.visible = v.monHand.visible = on;
       }
       return;

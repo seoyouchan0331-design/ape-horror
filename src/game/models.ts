@@ -52,9 +52,10 @@ export function loadModels() {
         return null;
       },
     );
-  void Promise.all([get('ape.glb'), get('monster.glb')]).then(([ape, monster]) => {
-    if (!ape || !monster) return;
-    loaded = { ape, monster };
+  // 유인원은 원래 상자 모양을 씀 (사용자 결정) → 몬스터만 불러옴
+  void get('monster.glb').then((monster) => {
+    if (!monster) return;
+    loaded = { ape: {}, monster };
     for (const cb of waiting.splice(0)) cb(loaded);
   });
 }

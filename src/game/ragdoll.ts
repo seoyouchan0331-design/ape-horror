@@ -3,7 +3,6 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Hand } from './hand';
 import type { Prop } from './props';
-import { cloneModel, onModels } from './models';
 
 /**
  * 부위 분리 인형 (기획서 6.1~6.2, 개발 3단계).
@@ -129,20 +128,6 @@ export class Ragdoll {
       this.byCollider.set(collider.handle, parts[name]);
     }
     this.parts = parts;
-    // Blender 모델이 준비되면 상자 대신 모델을 보여 줌 (상자는 판정용으로 남고 안 보이게)
-    onModels((m) => {
-      for (const name of PART_NAMES) {
-        const src = m.ape[name];
-        if (!src) continue;
-        const p = this.parts[name];
-        for (const c of [...p.mesh.children]) if (!c.userData.gore) p.mesh.remove(c);
-        const { obj, tints } = cloneModel(src);
-        obj.userData.model = true;
-        p.mesh.add(obj);
-        p.mat.visible = false;
-        p.tints = tints;
-      }
-    });
     this.reset();
   }
 
