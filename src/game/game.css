@@ -174,7 +174,7 @@ html, body {
 #hud-dummy .dummy-title { font-weight: 700; margin-bottom: 4px; }
 #dummy-dead { color: #ff6b5c; }
 .dummy-row { display: flex; align-items: center; gap: 6px; height: 16px; }
-.dummy-row .nm { width: 44px; }
+.dummy-row .nm { flex: 0 0 52px; white-space: nowrap; }
 .dummy-row .hp { flex: 0 0 70px; height: 6px; background: #1d3a3b; border-radius: 3px; overflow: hidden; }
 .dummy-row .hp i { display: block; height: 100%; background: #f2c94c; }
 .dummy-row .st { color: #ff9a6c; white-space: nowrap; }

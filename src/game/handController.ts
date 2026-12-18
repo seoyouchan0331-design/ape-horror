@@ -43,6 +43,8 @@ export class HandController {
   cursor: { x: number; y: number } | null = null;
   /** 던질 때 같이 날아갈 몸들 (인형 부위를 던지면 붙어 있는 인형 전체). game.ts에서 연결 */
   throwGroup: (body: RAPIER.RigidBody) => RAPIER.RigidBody[] = () => [];
+  /** true면 손가락은 무기 조종 전용 (무기를 든 동안). game.ts에서 연결 */
+  captured: () => boolean = () => false;
   /** 지금 화면에 닿아 있는 손가락 위치 — 손가락이 멈춰 있어도 매 프레임 손이 따라가게 */
   private finger: { x: number; y: number } | null = null;
 
@@ -235,6 +237,12 @@ export class HandController {
   }
 
   onGesture(g: Gesture) {
+    if (this.captured()) {
+      // 무기를 든 동안 손가락은 무기 조종 (weapons.ts)
+      this.finger = null;
+      this.cursor = null;
+      return;
+    }
     const hand = this.active;
     if (g.type === 'dragEnd' || g.type === 'tap' || g.type === 'doubleTap' || g.type === 'longPressEnd' || g.type === 'twoFingerDrag') {
       this.finger = null;
@@ -269,7 +277,7 @@ export class HandController {
         const a = this.aim(g.x, g.y);
         const h = this.ensureTouch();
         h.dragging = true;
-        h.setTarget(this.dragTarget(a)); // 쥐러 가는 중이면 hand.ts가 쥘 지점을 우선함
+        if (!h.driven) h.setTarget(this.dragTarget(a)); // 쥐러 가는 중이면 hand.ts가 쥘 지점을 우선함
         break;
       }
       case 'dragEnd':
@@ -280,7 +288,8 @@ export class HandController {
       case 'doubleTap':
         this.cursor = null;
         hand.dragging = false;
-        if (hand.hold !== 'none') {
+        // 무기는 더블탭으로 안 놓음 (R로 넣기). 무기에 꽂힌 걸 빼는 건 weapons.ts
+        if (hand.hold === 'object' || hand.hold === 'static') {
           hand.release();
           this.fx.release();
         }
@@ -311,7 +320,7 @@ export class HandController {
         break;
       }
       case 'longPressStart':
-        if (hand.hold !== 'none') hand.squeezing = true;
+        if (hand.hold === 'object' || hand.hold === 'static') hand.squeezing = true; // 무기면 weapons.ts가 분쇄
         break;
       case 'longPressEnd':
         hand.squeezing = false;
@@ -340,7 +349,7 @@ export class HandController {
     const h = this.active;
     // 손가락이 닿아 있는 동안은 (멈춰 있어도, 몸·카메라가 움직여도) 손이 계속 손가락을 따라감
     let far: THREE.Vector3 | null = null;
-    if (this.finger && h.mode === 'touch' && h.dragging && !h.isPending) {
+    if (this.finger && h.mode === 'touch' && h.dragging && !h.isPending && !h.driven) {
       const a = this.aim(this.finger.x, this.finger.y);
       h.setTarget(this.dragTarget(a));
       if (h.hold === 'none') {

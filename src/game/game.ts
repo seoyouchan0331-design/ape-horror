@@ -12,12 +12,13 @@ import { createTuningPanel } from './tuningPanel';
 import { buildProps, syncProps } from './props';
 import { HandController } from './handController';
 import { Ragdoll, PART_NAMES, PART_LABEL } from './ragdoll';
+import { WeaponSystem } from './weapons';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
 const DUMMY_HOME = new THREE.Vector3(2.6, 0.62, 8.2);
 
-/** 1~3단계: 오프라인 1인 이동 + 손 조작 + 부위 분리 인형 프로토타입 */
+/** 1~4단계: 오프라인 1인 이동 + 손 조작 + 부위 분리 인형 + 무기 프로토타입 */
 export async function startGame(app: HTMLElement) {
   app.innerHTML = `
     <div id="view"></div>
@@ -29,7 +30,8 @@ export async function startGame(app: HTMLElement) {
         <div class="combo" id="st-combo"></div>
         <span id="stagger"></span>
       </div>
-      조작 손: <b id="st-hand">오른손</b> · <b id="st-hold">비어 있음</b>
+      조작 손: <b id="st-hand">오른손</b> · <b id="st-hold">비어 있음</b><br/>
+      무기: <b id="st-weapon">식칼</b> <span id="st-weapon-state"></span>
     </div>
     <div id="hud-dummy" class="hud">
       <div class="dummy-title">더미 인형 <span id="dummy-dead"></span></div>
@@ -41,7 +43,8 @@ export async function startGame(app: HTMLElement) {
     <div id="hud-help" class="hud">
       <b>Q/E</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 · <b>Q+E 꾹 → 떼기</b> 점프 · 벽 앞에서 <b>Q/E</b> 벽 타기<br/>
       <b>물건 근처를 누르고 끌기</b> 쥐고 옮기기 (떼도 계속 쥠) · <b>빠르게 끌다 떼기</b> 던지기 · <b>더블탭</b> 놓기 · 쥔 채 <b>꾹</b> 쥐어짜기 · <b style="color:#ff3b30">빨간 표시</b> = 팔이 안 닿음<br/>
-      손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키)
+      손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키)<br/>
+      무기: <b>R</b> 꺼내기/넣기 · <b>T</b> 종류 바꾸기 · <b>화면 아무 데나 누르고 움직이기</b> = 무기가 그만큼 움직임 (앞에 인형이 있으면 앞뒤 거리는 자동으로 맞춰짐) · <b>빠르게 휘두르면 강타 한방</b> · <b>더블탭</b> 꽂힌/물린 부위 빼기
     </div>
     <div id="buttons">
       <button id="btn-respawn">처음 위치로</button>
@@ -49,8 +52,8 @@ export async function startGame(app: HTMLElement) {
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
-      <h1>3단계 · 부위 분리 인형 테스트</h1>
-      <p>오른쪽 앞의 더미 인형을 쥐고 던지고, 꾹 눌러 쥐어짜 보세요.<br/>
+      <h1>4단계 · 무기 테스트</h1>
+      <p><b>R</b>로 무기를 꺼내고, 화면을 누른 채 움직이면 무기가 손가락을 따라 움직여요. 오른쪽 앞의 더미 인형을 향해 <b>빠르게 휘둘러</b> 보세요. <b>T</b>로 무기를 바꿀 수 있어요 (식칼·창·망치·집게).<br/>
       한 손으로 팔을 쥐고 → <b>Shift</b> → 다른 손으로 몸통을 쥐고 → 반대로 끌면 팔이 뜯어집니다.</p>
       <div class="tap" id="start-tap">불러오는 중…</div>
     </div>
@@ -81,9 +84,11 @@ export async function startGame(app: HTMLElement) {
     death: () => {},
   });
   const resetDummy = () => {
+    weapons?.dropParts();
     for (const h of handList) if (ragdoll.partOf(h.heldBody)) h.release();
     ragdoll.reset();
   };
+  let weapons: WeaponSystem | null = null;
   // 손으로 쥘 수 있는 것 = 물건 + 인형 부위
   const grabbables = [...props, ...ragdoll.asProps()];
   const events = new RAPIER.EventQueue(true);
@@ -108,12 +113,18 @@ export async function startGame(app: HTMLElement) {
   // 손 조작: 한 손가락 = 손, 두 손가락 = 시점 (기획서 3.2)
   const hands = new HandController(world, rig.camera, player, grabbables, handholds, fx, touch, scene);
   hands.throwGroup = (b) => ragdoll.connectedBodies(b);
+  // 무기 (4단계): R 꺼내기/넣기, T 종류 바꾸기. 무기를 든 동안 손가락은 무기 직접 조종
+  weapons = new WeaponSystem(world, scene, rig.camera, player, ragdoll, fx);
+  hands.captured = () => weapons!.side !== null; // 무기를 들면 손가락은 무기 조종
   touch.onGesture((g) => {
     if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);
     hands.onGesture(g);
+    weapons!.onGesture(g);
   });
   keyboard.onEvent((e) => {
     if (e.down && e.action === 'switchHand') hands.switchHand();
+    if (e.down && e.action === 'weapon') weapons!.toggle();
+    if (e.down && e.action === 'cycleWeapon') weapons!.cycle();
   });
 
   // PC 디버그: 마우스 오른쪽 버튼 드래그로 시점 회전
@@ -190,6 +201,13 @@ export async function startGame(app: HTMLElement) {
     squeezeEl.hidden = sq <= 0;
     squeezeBar.style.width = `${sq * 100}%`;
 
+    // 무기
+    const wp = weapons!;
+    $('st-weapon').textContent = wp.label;
+    $('st-weapon-state').textContent = wp.side
+      ? `· ${wp.side === 'right' ? '오른손' : '왼손'}에 듦${wp.impaledPart ? ' · 꽂힘: ' + PART_LABEL[wp.impaledPart.name] : ''}${wp.clampedPart ? ' · 물음: ' + PART_LABEL[wp.clampedPart.name] : ''}`
+      : '(R로 꺼내기, T로 바꾸기)';
+
     // 더미 인형 상태: 부위별 내구도 막대 + 관절에 걸린 힘
     $('dummy-dead').textContent = ragdoll.dead ? `· 사망 (${ragdoll.deathReason})` : '';
     for (const name of PART_NAMES) {
@@ -221,10 +239,11 @@ export async function startGame(app: HTMLElement) {
   const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
 
   // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, fixedStep: (n: number) => fixedStep(n), THREE } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, fixedStep: (n: number) => fixedStep(n), THREE } });
 
   /** 물리 한 단계 (1/60초) */
   function fixedStep(now: number) {
+    weapons!.fixedUpdate(FIXED_DT);
     player.fixedUpdate(FIXED_DT, now);
     ragdoll.fixedUpdate(FIXED_DT, handList);
     world.step(events);
@@ -268,10 +287,14 @@ export async function startGame(app: HTMLElement) {
     }
 
     world.gravity = { x: 0, y: -move.gravity, z: 0 };
-    acc += dt;
-    while (acc >= FIXED_DT) {
-      fixedStep(now);
-      acc -= FIXED_DT;
+    if (fx.hitStop > 0) {
+      fx.hitStop -= dt; // 타격 멈칫: 이 동안 물리를 멈춰서 "딱" 하는 느낌
+    } else {
+      acc += dt;
+      while (acc >= FIXED_DT) {
+        fixedStep(now);
+        acc -= FIXED_DT;
+      }
     }
 
     if (player.body.translation().y < -10) player.respawn(SPAWN);
@@ -281,6 +304,7 @@ export async function startGame(app: HTMLElement) {
     syncProps(props);
     hands.update();
     ragdoll.render(handList); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀
+    weapons!.render();
     player.render(dt, now);
     const p = player.body.translation();
     const lv = player.body.linvel();

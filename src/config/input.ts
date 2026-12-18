@@ -32,7 +32,8 @@ export type Action =
   | 'pushRight'
   | 'switchHand'
   | 'interact'
-  | 'weapon';
+  | 'weapon'
+  | 'cycleWeapon';
 
 /**
  * 키 → 동작 연결표 (리바인딩용, 기획서 3.6).
@@ -49,6 +50,7 @@ export const defaultKeyBindings: Record<string, Action> = {
   ShiftRight: 'switchHand',
   Space: 'interact',
   KeyR: 'weapon',
+  KeyT: 'cycleWeapon',
 };
 
 /** 화면에 표시할 키 이름 */
@@ -62,4 +64,5 @@ export const actionLabels: Record<Action, string> = {
   switchHand: 'Shift 손 전환',
   interact: 'Space 상호작용',
   weapon: 'R 무기',
+  cycleWeapon: 'T 무기 종류',
 };

@@ -65,6 +65,8 @@ export interface Part {
   prevVel: THREE.Vector3;
   /** 이번 단계에 이미 충격 피해를 받았는지 (한 충돌에 접촉점이 여러 개여도 한 번만) */
   hitStep: number;
+  /** 이 시각(performance.now)까지 하얗게 번쩍임 (타격 표시) */
+  flashUntil: number;
 }
 
 export interface RagdollEvents {
@@ -110,7 +112,7 @@ export class Ragdoll {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), mat);
       this.decorate(name, mesh);
       scene.add(mesh);
-      parts[name] = { name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1 };
+      parts[name] = { name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0 };
       this.byCollider.set(collider.handle, parts[name]);
     }
     this.parts = parts;
@@ -141,6 +143,21 @@ export class Ragdoll {
     } else {
       add(new THREE.BoxGeometry(s[0] + 0.02, 0.06, s[2] + 0.08), skin, 0, -s[1] / 2 + 0.03, 0.03); // 발
     }
+  }
+
+  /** 부위 반 크기 (m) — 무기 판정용 */
+  halfSize(name: PartName) {
+    const s = SHAPES[name].size;
+    return new THREE.Vector3(s[0] / 2, s[1] / 2, s[2] / 2);
+  }
+
+  /** 월드 점이 부위 상자 안(여유 margin 포함)에 있는지 */
+  containsPoint(p: Part, point: THREE.Vector3, margin = 0) {
+    const t = p.body.translation();
+    const r = p.body.rotation();
+    const local = point.clone().sub(v3(t)).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w).invert());
+    const h = this.halfSize(p.name);
+    return Math.abs(local.x) <= h.x + margin && Math.abs(local.y) <= h.y + margin && Math.abs(local.z) <= h.z + margin;
   }
 
   maxHp(name: PartName) {
@@ -209,7 +226,8 @@ export class Ragdoll {
     return PART_NAMES.map((n) => ({ body: this.parts[n].body, mesh: this.parts[n].mesh, home: this.home.clone() }));
   }
 
-  private jointWorld(p: Part) {
+  /** 그 부위가 몸통에 붙는 관절의 지금 위치 (월드) */
+  jointPoint(p: Part) {
     const s = SHAPES[p.name];
     const t = this.parts.torso.body.translation();
     const r = this.parts.torso.body.rotation();
@@ -229,7 +247,7 @@ export class Ragdoll {
     return k === 'head' ? move.jointBreakHead : p.name.startsWith('arm') ? move.jointBreakArm : move.jointBreakLeg;
   }
 
-  detach(p: Part, why: 'pull' | 'stretch' | 'destroyed') {
+  detach(p: Part, why: 'pull' | 'stretch' | 'destroyed' | 'cut') {
     if (!p.attached || p.name === 'torso') return;
     if (p.joint) this.world.removeImpulseJoint(p.joint, true);
     p.joint = null;
@@ -281,7 +299,7 @@ export class Ragdoll {
       if (!p.attached || !p.joint) continue;
 
       // 1) 세게 휘둘러서 관절이 크게 벌어짐 → 즉시 분리
-      const gap = this.jointWorld(p).distanceTo(this.childAnchorWorld(p));
+      const gap = this.jointPoint(p).distanceTo(this.childAnchorWorld(p));
       if (gap > move.jointBreakStretch) {
         this.detach(p, 'stretch');
         continue;
@@ -289,7 +307,7 @@ export class Ragdoll {
 
       // 2) 벌리는 힘: 이 부위를 바깥으로 당기는 힘과, 나머지 몸을 반대로 당기는 힘 중 작은 쪽
       //    (한 손으로만 당기면 몸 전체가 딸려 오므로 안 뜯김 — 양손으로 벌려야 함)
-      const u = v3(p.body.translation()).sub(this.jointWorld(p));
+      const u = v3(p.body.translation()).sub(this.jointPoint(p));
       if (u.lengthSq() < 1e-8) continue;
       u.normalize();
       const fChild = pull.get(name)?.dot(u) ?? 0;
@@ -330,6 +348,7 @@ export class Ragdoll {
       p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
       const hp01 = p.hp / Math.max(1, this.maxHp(name));
       p.mat.color.setHex(SHAPES[name].color).lerp(new THREE.Color(BROKEN), (1 - hp01) * 0.7);
+      if (performance.now() < p.flashUntil) p.mat.color.lerp(new THREE.Color(0xffffff), 0.75); // 맞은 순간 번쩍
       if (p.destroyed) p.mesh.scale.set(1.2, 0.45, 1.2);
       else {
         const sq = Math.max(0, ...hands.filter((h) => h.heldBody?.handle === p.body.handle).map((h) => h.squeeze));

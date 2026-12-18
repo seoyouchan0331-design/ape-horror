@@ -16,6 +16,8 @@ interface Dust {
 export class Feedback implements PlayerFeedback {
   /** 현재 화면 흔들림 세기 (카메라가 읽어감) */
   shake = 0;
+  /** 남은 화면 멈칫 시간 (초). game.ts가 이 동안 물리를 멈춤 */
+  hitStop = 0;
   private audio: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
   private dust: Dust[] = [];
@@ -105,6 +107,32 @@ export class Feedback implements PlayerFeedback {
     this.noiseHit(500 + power * 1500, 0.25, move.thumpVolume * 0.4, 'bandpass');
   }
 
+  /** 무기 휘두르는 바람 소리 */
+  swoosh(power: number) {
+    this.noiseHit(1800 + power * 1200, 0.16, move.thumpVolume * (0.2 + power * 0.3), 'bandpass');
+  }
+
+  /** 무기 꺼내기/넣기: 금속 "철컥" */
+  weaponDraw() {
+    this.tone(900, 600, 0.05, move.thumpVolume * 0.3);
+    this.noiseHit(3000, 0.05, move.thumpVolume * 0.25, 'highpass');
+  }
+
+  /** 찔림: 둔한 "푹" */
+  stab(point: THREE.Vector3) {
+    this.tone(200, 80, 0.12, move.thumpVolume * 0.6);
+    this.noiseHit(700, 0.08, move.thumpVolume * 0.4);
+    this.spawnDust(point, 4);
+  }
+
+  /** 내려침: 묵직한 "쾅" */
+  slam(point: THREE.Vector3, power: number) {
+    this.tone(70, 30, 0.25, move.thumpVolume * Math.min(1, 0.5 + power * 0.5));
+    this.noiseHit(400, 0.2, move.thumpVolume * 0.6);
+    this.spawnDust(point, 12);
+    this.shake = Math.max(this.shake, move.shakeOnBeat * (3 + power * 3));
+  }
+
   /** 인형 부위가 떨어져 나감: 날카로운 "뚝" */
   snap(point: THREE.Vector3) {
     this.tone(520, 90, 0.1, move.thumpVolume * 0.6);
@@ -125,6 +153,24 @@ export class Feedback implements PlayerFeedback {
   hit(point: THREE.Vector3, strength: number) {
     this.tone(150, 60, 0.08, move.thumpVolume * Math.min(0.7, 0.2 + strength * 0.5));
     this.spawnDust(point, Math.round(2 + strength * 4));
+  }
+
+  /** 무기 타격: 약하면 "퍽", 강타면 "콰직" + 멈칫 + 크게 흔들림 */
+  strike(point: THREE.Vector3, strong: boolean, strength: number) {
+    if (strong) {
+      this.tone(120, 35, 0.3, move.thumpVolume);
+      this.noiseHit(900, 0.25, move.thumpVolume * 0.8);
+      this.noiseHit(3500, 0.08, move.thumpVolume * 0.5, 'highpass');
+      this.spawnDust(point, 14);
+      this.shake = Math.max(this.shake, move.shakeOnBeat * 7);
+      this.hitStop = Math.max(this.hitStop, move.hitStopStrongMs / 1000);
+    } else {
+      this.tone(180, 70, 0.1, move.thumpVolume * Math.min(0.8, 0.3 + strength * 0.5));
+      this.noiseHit(700, 0.08, move.thumpVolume * 0.4);
+      this.spawnDust(point, 4);
+      this.shake = Math.max(this.shake, move.shakeOnBeat * (1 + strength * 2));
+      this.hitStop = Math.max(this.hitStop, move.hitStopMs / 1000);
+    }
   }
 
   blocked() {

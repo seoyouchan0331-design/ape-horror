@@ -3,7 +3,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { HAND_GROUPS, HAND_GHOST_GROUPS } from './physicsGroups';
 
-export type HoldKind = 'none' | 'object' | 'static';
+/** weapon = 무기를 들고 있음 (4단계, 무기는 weapons.ts가 관리) */
+export type HoldKind = 'none' | 'object' | 'static' | 'weapon';
 
 /** 손이 몸통 중심에서 매달리는 위치 (몸 기준) */
 export const SHOULDER_ANCHOR = { x: 0, y: 0.22, z: 0 };
@@ -34,6 +35,8 @@ export class Hand {
   readonly targetLocal = new THREE.Vector3();
   /** 손가락이 화면에 닿아 드래그 중인지 */
   dragging = false;
+  /** 무기 휘두르기 중: 손 목표를 weapons.ts가 직접 움직임 (손가락 따라가기 멈춤) */
+  driven = false;
   squeezing = false;
   /** 쥐어짜기 압력 0~1 */
   squeeze = 0;
@@ -48,7 +51,8 @@ export class Hand {
     private player: RAPIER.RigidBody,
   ) {
     this.body = world.createRigidBody(
-      RAPIER.RigidBodyDesc.kinematicPositionBased().setGravityScale(0).setCcdEnabled(true).setLinearDamping(0.5),
+      // 회전 잠금: 무기·꽂힌 부위가 손 기준 같은 자리에 붙어 있게
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setGravityScale(0).setCcdEnabled(true).setLinearDamping(0.5).lockRotations(),
     );
     this.collider = world.createCollider(
       RAPIER.ColliderDesc.ball(HAND_RADIUS).setMass(move.handMass).setCollisionGroups(HAND_GROUPS).setFriction(1.2),
@@ -92,6 +96,7 @@ export class Hand {
     this.release();
     this.cancelPending();
     this.dragging = false;
+    this.driven = false;
     if (this.rope) this.world.removeImpulseJoint(this.rope, true);
     this.rope = null;
     this.collider.setEnabled(false);
@@ -130,6 +135,14 @@ export class Hand {
   cancelPending() {
     if (this.pending && this.mode === 'touch') this.collider.setCollisionGroups(HAND_GROUPS);
     this.pending = null;
+  }
+
+  /** 빈손이면 무기를 쥠 */
+  holdWeapon() {
+    if (this.mode !== 'touch' || this.hold !== 'none') return false;
+    this.cancelPending();
+    this.hold = 'weapon';
+    return true;
   }
 
   release() {
@@ -228,7 +241,8 @@ export class Hand {
     }
 
     // 목표를 향한 힘 (PD 제어): 최대 힘·최대 속도 제한 → 순간이동하지 않음
-    const w = move.handStiffness;
+    const armed = this.hold === 'weapon'; // 무기를 들면 더 빠르고 힘셈 (휘두르기용)
+    const w = armed ? move.weaponHandStiffness : move.handStiffness;
     const target = this.targetWorld();
     const v = this.body.linvel();
     const rel = new THREE.Vector3(v.x - pv.x, v.y - pv.y, v.z - pv.z);
@@ -241,12 +255,14 @@ export class Hand {
       .multiplyScalar(mass);
     // 들고 있는 물건의 무게를 버팀
     force.y += heldMass * -this.world.gravity.y;
-    if (force.length() > move.handMaxForce) force.setLength(move.handMaxForce);
+    const maxF = armed ? move.weaponHandMaxForce : move.handMaxForce;
+    if (force.length() > maxF) force.setLength(maxF);
     this.body.applyImpulse({ x: force.x * dt, y: force.y * dt, z: force.z * dt }, true);
     this.lastForce.copy(force);
 
-    if (rel.length() > move.handMaxSpeed) {
-      rel.setLength(move.handMaxSpeed);
+    const maxV = armed ? move.weaponHandMaxSpeed : move.handMaxSpeed;
+    if (rel.length() > maxV) {
+      rel.setLength(maxV);
       this.body.setLinvel({ x: pv.x + rel.x, y: pv.y + rel.y, z: pv.z + rel.z }, true);
     }
   }
