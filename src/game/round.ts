@@ -8,7 +8,7 @@ import { WEAPON_KINDS, buildWeaponMesh, type Seg, type WeaponKind, type WeaponSy
 import type { Feedback } from './feedback';
 import type { Prop } from './props';
 import type { Hand } from './hand';
-import { SPAWN } from './level';
+import type { Facility } from './facility';
 import { QUERY_NO_HANDS } from './physicsGroups';
 
 /**
@@ -22,10 +22,8 @@ import { QUERY_NO_HANDS } from './physicsGroups';
  */
 
 const INTRO_SEC = 3;
-/** 몬스터 시작점 (기획서 12장 메모) */
-export const MONSTER_SPAWN = new THREE.Vector3(0, 1.2, -18);
-/** AI가 돌아다닐 수 있는 맵 범위 (바깥 벽 안쪽) */
-const BOUND = 21.5;
+/** 길 다시 찾는 간격 (ms) */
+const REPATH_MS = 700;
 
 export type Role = 'monster' | 'survivor';
 export type LifeState = 'free' | 'caught' | 'down' | 'dead';
@@ -54,6 +52,10 @@ export interface Participant {
   nextThink: number;
   lastSeen: THREE.Vector3 | null;
   fleeing: boolean;
+  /** 길찾기: 지나갈 칸 중심점들 */
+  path: THREE.Vector3[];
+  pathAt: number;
+  pathTo: THREE.Vector3 | null;
 }
 
 interface AiHold {
@@ -73,6 +75,8 @@ export interface RoundDeps {
   grabbables: Prop[];
   /** 연습장 물건·더미 인형 (판 동안 쥘 수 있는 것에 같이 넣음) */
   baseGrabbables: Prop[];
+  /** 술래 맵 (7단계: 연구 시설) — 시작 위치·길 그래프 */
+  facility: Facility;
 }
 
 export class Round {
@@ -119,6 +123,15 @@ export class Round {
 
   get me() {
     return this.meP;
+  }
+  get monsterSpawn() {
+    return this.d.facility.monsterSpawn;
+  }
+  get survivorSpawn() {
+    return this.d.facility.survivorSpawn;
+  }
+  private get nav() {
+    return this.d.facility.nav;
   }
   get active() {
     return this.phase !== 'idle';
@@ -169,9 +182,12 @@ export class Round {
       nextThink: 0,
       lastSeen: null,
       fleeing: false,
+      path: [],
+      pathAt: 0,
+      pathTo: null,
     };
     const fx = this.d.fx;
-    p.doll = new Ragdoll(this.d.world, this.d.scene, SPAWN, {
+    p.doll = new Ragdoll(this.d.world, this.d.scene, this.d.facility.survivorSpawn, {
       detach: (_part, at) => fx.snap(at),
       destroy: (_part, at) => fx.crunch(at),
       hit: (_part, at, s) => fx.hit(at, s),
@@ -304,6 +320,8 @@ export class Round {
       p.lastSeen = null;
       p.fleeing = false;
       p.nextThink = 0;
+      p.path = [];
+      p.pathTo = null;
       p.doll.setActive(false);
       p.ape.setActive(true);
       p.ape.armLost = { left: false, right: false };
@@ -311,11 +329,12 @@ export class Round {
       p.ape.setMonsterLook(p.role === 'monster');
       p.ape.setSize(p.role === 'monster' ? move.monsterSize : 1); // 기준 이미지: 몬스터는 생존자보다 훨씬 큼 (사용자 결정 2배)
       let at: THREE.Vector3;
-      if (p.role === 'monster') at = MONSTER_SPAWN.clone();
+      if (p.role === 'monster') at = this.monsterSpawn.clone();
       else {
         // 생존자: 시작 위치 주변에 둥글게
         const a = (s++ / Math.max(1, survivorsN)) * Math.PI * 2 + 0.4;
-        at = new THREE.Vector3(SPAWN.x + Math.cos(a) * 2.2, SPAWN.y, SPAWN.z + Math.sin(a) * 1.6);
+        const c = this.survivorSpawn;
+        at = new THREE.Vector3(c.x + Math.cos(a) * 2.2, c.y, c.z + Math.sin(a) * 1.6);
       }
       p.ape.respawn(at);
       p.ape.facing = p.role === 'monster' ? 0 : Math.PI; // 몬스터는 생존자 쪽(+z), 생존자는 벽 쪽
@@ -360,7 +379,7 @@ export class Round {
     if (!this.active) return;
     for (const p of this.list) {
       if (p.isMe) continue;
-      g.push({ body: p.ape.body, mesh: p.ape.bodyMesh, home: SPAWN.clone() });
+      g.push({ body: p.ape.body, mesh: p.ape.bodyMesh, home: this.survivorSpawn.clone() });
       g.push(...p.doll.asProps());
     }
   }
@@ -590,43 +609,80 @@ export class Round {
     return !!hit;
   }
 
-  /** 바닥 높이의 빈 자리인지 (상자 위·안이 아님) */
-  private floorAt(x: number, z: number) {
-    const ray = new RAPIER.Ray({ x, y: 9, z }, { x: 0, y: -1, z: 0 });
-    const hit = this.d.world.castRay(ray, 12, true, undefined, QUERY_NO_HANDS, undefined, undefined, (c) => {
-      const b = c.parent();
-      return !b || b.isFixed();
-    });
-    return !!hit && 9 - hit.timeOfImpact < 0.15;
-  }
-
+  /** 몬스터가 갈 수 있는 아무 칸 (칸 안에서 조금 흩어짐) */
   private randomFloorPoint() {
-    for (let i = 0; i < 20; i++) {
-      const x = (Math.random() * 2 - 1) * BOUND;
-      const z = (Math.random() * 2 - 1) * BOUND;
-      if (this.floorAt(x, z)) return new THREE.Vector3(x, 0.6, z);
-    }
-    return new THREE.Vector3(0, 0.6, 0);
+    const cells = this.nav.cells(false);
+    const c = cells[Math.floor(Math.random() * cells.length)];
+    return this.nav.center(c.x, c.z).add(new THREE.Vector3((Math.random() - 0.5) * 1.6, 0, (Math.random() - 0.5) * 1.6));
   }
 
-  /** AI 생존자 숨을 곳: 몬스터 쪽에서 가려지고, 멀고, 다른 AI와 겹치지 않는 바닥 */
+  /** 몬스터 자리에서 각 칸까지 걸음 수 (몬스터는 환풍구 못 지나감) */
+  private monsterSteps() {
+    const m = this.monster ? this.posOf(this.monster) : this.monsterSpawn;
+    return this.nav.distances(this.nav.nearestWalkable(m, false), false);
+  }
+
+  /**
+   * AI 생존자 숨을 곳: 몬스터에게서 길로 멀고, 가려지고, 다른 AI와 겹치지 않는 칸.
+   * 환풍구 칸은 몬스터가 못 들어오니 아주 좋은 자리 (대신 한 칸에 한 명만).
+   */
   private pickHideSpot(p: Participant) {
-    const m = this.monster ? this.posOf(this.monster) : MONSTER_SPAWN;
+    const m = this.monster ? this.posOf(this.monster) : this.monsterSpawn;
     const eye = m.clone().add(new THREE.Vector3(0, 0.45, 0));
+    const steps = this.monsterSteps();
     const others = this.list.filter((q) => q !== p && q.goal).map((q) => q.goal!);
-    let best = this.randomFloorPoint();
+    const cells = this.nav.cells(true);
+    let best = this.survivorSpawn.clone();
     let bestScore = -1e9;
-    for (let i = 0; i < 28; i++) {
-      const c = this.randomFloorPoint();
-      let score = c.distanceTo(m) + Math.random() * 6;
-      if (this.blocked(eye, c.clone().setY(0.9))) score += 18;
-      for (const o of others) if (o.distanceTo(c) < 4) score -= 10;
+    for (let i = 0; i < 30; i++) {
+      const cell = cells[Math.floor(Math.random() * cells.length)];
+      const c = this.nav.center(cell.x, cell.z).add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 0, (Math.random() - 0.5) * 1.4));
+      const st = steps.get(this.nav.key(cell));
+      let score = (st === undefined ? 12 : st) * 2 + Math.random() * 6;
+      if (this.blocked(eye, c.clone().setY(c.y + 0.3))) score += 8;
+      for (const o of others) if (o.distanceTo(c) < 4) score -= 14;
       if (score > bestScore) {
         bestScore = score;
         best = c;
       }
     }
     return best;
+  }
+
+  /**
+   * 길 따라 가기 (7단계): 칸 그래프에서 길을 찾고, 칸 중심을 하나씩 지나감.
+   * vent = 환풍구로 지나갈 수 있는지 (생존자만). 못 가는 곳이면 가장 가까운 칸까지 가서 도착 처리.
+   */
+  private navTo(p: Participant, target: THREE.Vector3, now: number, dt: number, pushMs: number, arrive: number, vent: boolean) {
+    const drv = p.driver!;
+    const pos = this.posOf(p);
+    const nav = this.nav;
+    if (now >= p.pathAt || !p.pathTo || p.pathTo.distanceTo(target) > 1.5) {
+      p.pathAt = now + REPATH_MS;
+      p.pathTo = target.clone();
+      const path = nav.path(pos, target, vent);
+      const tc = nav.cellOf(target);
+      const last = path.length ? nav.cellOf(path[path.length - 1]) : nav.nearestWalkable(pos, vent);
+      // 목표 칸에 닿는 길이면 마지막 점은 목표 그 자리
+      if (last.x === tc.x && last.z === tc.z) {
+        if (path.length) path[path.length - 1] = target.clone();
+        else path.push(target.clone());
+      } else if (!path.length) path.push(nav.center(last.x, last.z));
+      p.path = path;
+    }
+    const path = p.path;
+    // 지나간 칸은 버림
+    while (path.length > 1 && Math.hypot(path[0].x - pos.x, path[0].z - pos.z) < 1.3) path.shift();
+    if (path.length > 1) {
+      drv.steer(path[0], now, dt, pushMs, 0.1);
+      return false;
+    }
+    const done = drv.steer(path[0] ?? target, now, dt, pushMs, arrive);
+    if (done) {
+      p.path = [];
+      p.pathTo = null;
+    }
+    return done;
   }
 
   // ------------------------------------------------------------------ AI 생존자
@@ -655,7 +711,7 @@ export class Round {
       }
     }
     if (p.goal) {
-      const arrived = drv.steer(p.goal, now, dt, move.aiSurvivorPushMs, 1.0);
+      const arrived = this.navTo(p, p.goal, now, dt, move.aiSurvivorPushMs, 1.0, true);
       if (arrived) {
         p.goal = null;
         // 숨은 자리에서 몬스터 반대쪽을 봄
@@ -667,29 +723,35 @@ export class Round {
     }
   }
 
-  /** 도망칠 곳: 여러 방향 중 몬스터에서 가장 멀어지고 벽에 안 막힌 곳 */
+  /** 도망칠 곳: 가까운 칸들 중 몬스터에게서 길로 가장 멀고, 몬스터를 지나치지 않는 칸 (환풍구 우선) */
   private fleePoint(from: THREE.Vector3, monster: THREE.Vector3) {
+    const nav = this.nav;
+    const mine = nav.distances(nav.nearestWalkable(from, true), true);
+    const steps = this.monsterSteps();
     let best: THREE.Vector3 | null = null;
     let bestScore = -1e9;
-    const eye = from.clone().setY(0.9);
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const c = new THREE.Vector3(from.x + Math.cos(a) * 7, 0.6, from.z + Math.sin(a) * 7);
-      c.x = THREE.MathUtils.clamp(c.x, -BOUND, BOUND);
-      c.z = THREE.MathUtils.clamp(c.z, -BOUND, BOUND);
-      let score = c.distanceTo(monster) * 2 - c.distanceTo(from) * 0.3;
-      if (this.blocked(eye, c.clone().setY(0.9))) score -= 12;
+    const toM = monster.clone().sub(from).setY(0).normalize();
+    for (const [k, d] of mine) {
+      if (d < 1 || d > 4) continue;
+      const x = k % nav.w;
+      const z = Math.floor(k / nav.w);
+      const c = nav.center(x, z);
+      const st = steps.get(k);
+      let score = (st === undefined ? 14 : st) * 3 - d;
       // 몬스터를 지나쳐 가는 방향은 피함
-      const toC = c.clone().sub(from).normalize();
-      const toM = monster.clone().sub(from).normalize();
-      score -= Math.max(0, toC.dot(toM)) * 10;
+      const toC = c.clone().sub(from).setY(0).normalize();
+      score -= Math.max(0, toC.dot(toM)) * 8;
       score += Math.random() * 2;
       if (score > bestScore) {
         bestScore = score;
         best = c;
       }
     }
-    return best!;
+    return best ?? this.pickHideSpotFallback(from, monster);
+  }
+
+  private pickHideSpotFallback(from: THREE.Vector3, monster: THREE.Vector3) {
+    return from.clone().add(from.clone().sub(monster).setY(0).normalize().multiplyScalar(4));
   }
 
   // ------------------------------------------------------------------ AI 몬스터
@@ -699,7 +761,7 @@ export class Round {
     if (this.phase !== 'hunt') {
       drv.stop(now);
       // 숨는 시간: 생존자 쪽을 보고 기다림
-      drv.face(SPAWN.clone().sub(this.posOf(m)));
+      drv.face(this.survivorSpawn.clone().sub(this.posOf(m)));
       return;
     }
     const mPos = this.posOf(m);
@@ -740,19 +802,21 @@ export class Round {
         this.aiCatch(m, target, now);
         return;
       }
-      drv.steer(this.posOf(target), now, dt, move.aiMonsterPushMs, 0.3);
+      // 가까우면 곧장, 멀면 길 따라 (모퉁이에 안 걸리게)
+      if (td < 5) drv.steer(this.posOf(target), now, dt, move.aiMonsterPushMs, 0.3);
+      else this.navTo(m, this.posOf(target), now, dt, move.aiMonsterPushMs, 0.3, false);
       return;
     }
     // 못 보면: 마지막으로 본 곳 / 핑 위치 → 무작위 순찰
     if (m.lastSeen) {
-      if (drv.steer(m.lastSeen, now, dt, move.aiMonsterPushMs, 1.2)) m.lastSeen = null;
+      if (this.navTo(m, m.lastSeen, now, dt, move.aiMonsterPushMs, 1.2, false)) m.lastSeen = null;
       return;
     }
     if (!m.goal || now >= m.nextThink) {
       m.goal = this.randomFloorPoint();
       m.nextThink = now + 9000;
     }
-    if (drv.steer(m.goal, now, dt, move.aiMonsterPushMs, 1.2)) m.goal = null;
+    if (this.navTo(m, m.goal, now, dt, move.aiMonsterPushMs, 1.2, false)) m.goal = null;
   }
 
   private aiCatch(m: Participant, s: Participant, now: number) {

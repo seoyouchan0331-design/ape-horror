@@ -14,7 +14,8 @@ import { HandController } from './handController';
 import { Ragdoll, PART_NAMES, PART_LABEL } from './ragdoll';
 import { WeaponSystem } from './weapons';
 import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
-import { Round, MONSTER_SPAWN } from './round';
+import { Round } from './round';
+import { buildFacility } from './facility';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
@@ -90,6 +91,9 @@ export async function startGame(app: HTMLElement) {
   world.timestep = FIXED_DT;
   const handholds = buildLevel(scene, world);
   const props = buildProps(scene, world);
+  // 술래 맵 (7단계): 연습장에서 멀리 떨어진 곳에 미리 지어 둠
+  const facility = buildFacility(scene, world);
+  props.push(...facility.props);
 
   const fx = new Feedback(scene);
   const player = new Player(world, scene, SPAWN, fx);
@@ -139,7 +143,7 @@ export async function startGame(app: HTMLElement) {
   // 무기 (4단계): R 꺼내기/넣기, T 종류 바꾸기. 무기를 든 동안 손가락은 무기 직접 조종
   weapons = new WeaponSystem(world, scene, rig.camera, player, allDolls, fx);
   // 술래 판 (6단계)
-  round = new Round({ world, scene, fx, me: player, weapons, grabbables, baseGrabbables });
+  round = new Round({ world, scene, fx, me: player, weapons, grabbables, baseGrabbables, facility });
   for (const b of round.aiBodies) noDamageBodies.add(b.handle);
   // 무기를 들면 손가락은 무기 조종 / 잡혀 있으면 손 조작 잠김
   hands.captured = () => weapons!.side !== null || round!.meLocked;
@@ -200,7 +204,7 @@ export async function startGame(app: HTMLElement) {
     // 끼었을 때 빼내기용. 술래 판에서는 자유로울 때만 (잡힌 채로 탈출 금지)
     if (round!.active) {
       if (round!.meLocked || player.frozen) return;
-      player.respawn(round!.iAmMonster ? MONSTER_SPAWN : SPAWN);
+      player.respawn(round!.iAmMonster ? round!.monsterSpawn : round!.survivorSpawn);
       return;
     }
     player.respawn(mySpawn);
@@ -240,6 +244,7 @@ export async function startGame(app: HTMLElement) {
       resetDummy();
       ragdoll.setActive(false);
       $('btn-dummy').hidden = true;
+      facility.enter(scene);
       round!.start(performance.now());
       return;
     }

@@ -81,7 +81,7 @@ const defs = {
   getUpMs: { label: '놓아준 뒤 다시 일어나기까지 (ms)', group: '술래 (AI 판)', min: 500, max: 10000, step: 100, def: 3000 },
   legLostScale: { label: '다리 하나 잃을 때 미는 힘 배율', group: '술래 (AI 판)', min: 0.2, max: 1, step: 0.05, def: 0.7 },
   resultSeconds: { label: '결과 화면 시간 (초)', group: '술래 (AI 판)', min: 2, max: 20, step: 1, def: 6 },
-  monsterSize: { label: '몬스터 몸 크기 (생존자 대비 — 몸·팔 길이·충돌 모두)', group: '술래 (AI 판)', min: 1, max: 3, step: 0.1, def: 2 },
+  monsterSize: { label: '몬스터 몸 크기 (생존자 대비 — 몸·팔 길이·충돌 모두)', group: '술래 (AI 판)', min: 1, max: 3, step: 0.1, def: 1.5 },
   aiSurvivorPushMs: { label: 'AI 생존자 팔 미는 간격 (ms, 작을수록 빠름)', group: '술래 (AI 판)', min: 120, max: 600, step: 10, def: 250 },
   aiMonsterPushMs: { label: 'AI 몬스터 팔 미는 간격 (ms, 작을수록 빠름)', group: '술래 (AI 판)', min: 120, max: 600, step: 10, def: 190 },
   aiSightRange: { label: 'AI가 보는 거리 (m)', group: '술래 (AI 판)', min: 4, max: 40, step: 1, def: 16 },
