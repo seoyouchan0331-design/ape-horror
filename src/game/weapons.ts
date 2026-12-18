@@ -36,14 +36,67 @@ interface WeaponDef {
 }
 
 const METAL = 0x4a4a4c;
+const DARK = 0x333437;
 const RUST = 0xb0482a;
 const WRAP = 0xc9b99a;
-const mat = (c: number) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.3, flatShading: true });
-const boxAt = (g: THREE.Object3D, w: number, h: number, d: number, y: number, c: number, x = 0, z = 0) => {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c));
+const WRAP2 = 0xb3a283;
+const matCache = new Map<number, THREE.MeshStandardMaterial>();
+const mat = (c: number) => {
+  let m = matCache.get(c);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.3, flatShading: true });
+    matCache.set(c, m);
+  }
+  return m;
+};
+const add = (g: THREE.Object3D, geo: THREE.BufferGeometry, c: number, x: number, y: number, z = 0) => {
+  const m = new THREE.Mesh(geo, mat(c));
   m.position.set(x, y, z);
   g.add(m);
   return m;
+};
+const boxAt = (g: THREE.Object3D, w: number, h: number, d: number, y: number, c: number, x = 0, z = 0) =>
+  add(g, new THREE.BoxGeometry(w, h, d), c, x, y, z);
+/** 모서리를 깎은 상자 (기준 그림의 각진 로우폴리 느낌) */
+const chamfAt = (g: THREE.Object3D, w: number, h: number, d: number, y: number, c: number, x = 0, z = 0, k = 0.2) => {
+  const e = Math.min(w, h, d) * k;
+  const s = new THREE.Shape();
+  s.moveTo(-w / 2 + e, -h / 2 + e);
+  s.lineTo(w / 2 - e, -h / 2 + e);
+  s.lineTo(w / 2 - e, h / 2 - e);
+  s.lineTo(-w / 2 + e, h / 2 - e);
+  const geo = new THREE.ExtrudeGeometry(s, { depth: d - 2 * e, bevelEnabled: true, bevelSize: e, bevelThickness: e, bevelSegments: 1 });
+  geo.translate(0, 0, -(d - 2 * e) / 2);
+  return add(g, geo, c, x, y, z);
+};
+/** 옆면 윤곽(XY)을 두께 d로 뽑은 판 (날·집게) */
+const plate = (g: THREE.Object3D, pts: [number, number][], d: number, c: number, bevel = 0.006) => {
+  const s = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const geo = new THREE.ExtrudeGeometry(s, { depth: d - 2 * bevel, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1 });
+  geo.translate(0, 0, -(d - 2 * bevel) / 2);
+  return add(g, geo, c, 0, 0);
+};
+/** 천을 감은 손잡이: 마디마다 살짝 다른 색·굵기 */
+const wrapAt = (g: THREE.Object3D, y0: number, y1: number, w: number) => {
+  const n = Math.max(2, Math.round((y1 - y0) / 0.045));
+  const seg = (y1 - y0) / n;
+  for (let i = 0; i < n; i++) {
+    const ww = w * (i % 2 ? 1.04 : 0.98);
+    boxAt(g, ww, seg * 0.94, ww, y0 + seg * (i + 0.5), i % 3 === 1 ? WRAP2 : WRAP);
+  }
+};
+/** 리벳·볼트 (축 = z 방향) */
+const rivet = (g: THREE.Object3D, x: number, y: number, z: number, r = 0.011, sides = 6) => {
+  const geo = new THREE.CylinderGeometry(r, r, 0.012, sides);
+  geo.rotateX(Math.PI / 2);
+  return add(g, geo, DARK, x, y, z);
+};
+/** 팔각 기둥 (축 = x 방향) — 망치 머리 */
+const octX = (g: THREE.Object3D, r: number, len: number, x: number, y: number, c: number, r2 = r) => {
+  const geo = new THREE.CylinderGeometry(r2, r, len, 8);
+  geo.rotateY(Math.PI / 8);
+  geo.rotateZ(-Math.PI / 2);
+  return add(g, geo, c, x, y);
 };
 
 /** 모양은 기준 이미지 weapons.png (원점 = 손잡이 쥐는 곳, +Y = 무기 끝 방향) */
@@ -59,10 +112,23 @@ const DEFS: Record<WeaponKind, WeaponDef> = {
     clamps: false,
     build() {
       const g = new THREE.Group();
-      boxAt(g, 0.05, 0.22, 0.05, 0.03, WRAP);
-      boxAt(g, 0.07, 0.04, 0.07, 0.16, METAL);
-      boxAt(g, 0.24, 0.44, 0.025, 0.4, METAL, 0.06);
-      boxAt(g, 0.07, 0.1, 0.03, 0.56, RUST, 0.15);
+      wrapAt(g, -0.12, 0.14, 0.048);
+      // 끝 쇠뭉치 + 고리 구멍
+      chamfAt(g, 0.064, 0.05, 0.064, -0.145, DARK);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.006, 4, 8), mat(DARK));
+      ring.position.set(0, -0.178, 0);
+      g.add(ring);
+      chamfAt(g, 0.075, 0.045, 0.075, 0.16, DARK);
+      // 날: 넓은 사각 칼날, 앞날은 이가 빠진 계단 모양, 아래 앞 모서리는 비스듬히
+      plate(g, [
+        [-0.035, 0.18], [0.05, 0.18], [0.185, 0.26], [0.18, 0.31], [0.19, 0.32], [0.185, 0.4],
+        [0.195, 0.41], [0.19, 0.5], [0.2, 0.51], [0.2, 0.62], [-0.035, 0.62],
+      ], 0.024, METAL, 0.007);
+      // 두꺼운 등
+      chamfAt(g, 0.022, 0.44, 0.034, 0.4, DARK, -0.03);
+      // 녹슨 덧판 + 리벳 2개
+      chamfAt(g, 0.075, 0.15, 0.034, 0.53, RUST, -0.002);
+      for (const y of [0.5, 0.56]) for (const z of [0.018, -0.018]) rivet(g, -0.002, y, z);
       return { group: g };
     },
   },
@@ -77,13 +143,19 @@ const DEFS: Record<WeaponKind, WeaponDef> = {
     clamps: false,
     build() {
       const g = new THREE.Group();
-      boxAt(g, 0.045, 1.0, 0.045, 0.4, WRAP);
-      boxAt(g, 0.07, 0.08, 0.07, 0.94, METAL);
-      boxAt(g, 0.06, 0.14, 0.06, 1.04, RUST);
-      boxAt(g, 0.2, 0.05, 0.03, 1.1, METAL);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.3, 4), mat(METAL));
-      tip.position.y = 1.25;
-      g.add(tip);
+      chamfAt(g, 0.06, 0.06, 0.06, -0.15, DARK);
+      wrapAt(g, -0.12, 0.86, 0.042);
+      chamfAt(g, 0.066, 0.1, 0.066, 0.91, DARK);
+      // 녹슨 소켓 + 리벳
+      chamfAt(g, 0.056, 0.16, 0.05, 1.04, RUST);
+      rivet(g, 0, 1.05, 0.026, 0.009);
+      rivet(g, 0, 1.05, -0.026, 0.009);
+      // 뒤로 꺾인 갈고리 두 개
+      for (const sx of [1, -1]) {
+        plate(g, [[sx * 0.02, 1.07], [sx * 0.03, 1.12], [sx * 0.09, 1.04], [sx * 0.05, 1.06]], 0.018, DARK, 0.004);
+      }
+      // 넓적한 마름모(잎) 날
+      plate(g, [[0, 1.1], [0.068, 1.17], [0.042, 1.18], [0, 1.38], [-0.042, 1.18], [-0.068, 1.17]], 0.022, METAL, 0.008);
       return { group: g };
     },
   },
@@ -98,11 +170,21 @@ const DEFS: Record<WeaponKind, WeaponDef> = {
     clamps: false,
     build() {
       const g = new THREE.Group();
-      boxAt(g, 0.05, 0.72, 0.05, 0.28, WRAP);
-      boxAt(g, 0.08, 0.08, 0.08, 0.66, METAL);
-      boxAt(g, 0.46, 0.2, 0.2, 0.8, METAL);
-      boxAt(g, 0.06, 0.21, 0.21, 0.8, RUST, 0.15);
-      boxAt(g, 0.06, 0.21, 0.21, 0.8, RUST, -0.15);
+      chamfAt(g, 0.07, 0.06, 0.07, -0.16, DARK);
+      chamfAt(g, 0.058, 0.03, 0.058, -0.12, DARK);
+      wrapAt(g, -0.1, 0.4, 0.048);
+      // 쇠 슬리브 + 고리 두 개
+      chamfAt(g, 0.07, 0.045, 0.07, 0.42, DARK);
+      boxAt(g, 0.05, 0.22, 0.05, 0.56, METAL);
+      chamfAt(g, 0.07, 0.04, 0.07, 0.5, DARK);
+      chamfAt(g, 0.075, 0.04, 0.075, 0.675, DARK);
+      // 팔각 머리: 가운데 기둥 + 깎은 양 끝 + 녹 띠 + 볼록한 가운데 블록
+      octX(g, 0.105, 0.36, 0, 0.8, METAL);
+      octX(g, 0.105, 0.05, 0.205, 0.8, METAL, 0.08);
+      octX(g, 0.08, 0.05, -0.205, 0.8, METAL, 0.105);
+      octX(g, 0.11, 0.06, 0.14, 0.8, RUST);
+      octX(g, 0.11, 0.06, -0.14, 0.8, RUST);
+      chamfAt(g, 0.15, 0.23, 0.23, 0.8, DARK, 0, 0, 0.15);
       return { group: g };
     },
   },
@@ -117,14 +199,34 @@ const DEFS: Record<WeaponKind, WeaponDef> = {
     clamps: true,
     build() {
       const g = new THREE.Group();
-      boxAt(g, 0.05, 0.4, 0.05, 0.12, WRAP);
-      boxAt(g, 0.16, 0.14, 0.12, 0.42, RUST);
-      // 집게 두 개: 회전축(피벗)에 매달린 별도 파트 (기준 이미지 설명)
+      chamfAt(g, 0.07, 0.06, 0.07, -0.16, DARK);
+      rivet(g, 0, -0.16, 0.036, 0.008);
+      wrapAt(g, -0.13, 0.28, 0.046);
+      chamfAt(g, 0.068, 0.05, 0.068, 0.3, DARK);
+      // 녹슨 몸통 + 볼트 4개(앞뒤)
+      chamfAt(g, 0.17, 0.13, 0.12, 0.4, RUST);
+      for (const x of [-0.05, 0.05]) for (const y of [0.37, 0.43]) for (const z of [0.061, -0.061]) rivet(g, x, y, z);
+      // 아래 쇠 블록 + 양옆 경첩 원통
+      chamfAt(g, 0.12, 0.07, 0.1, 0.495, DARK);
+      for (const sx of [1, -1]) {
+        const hinge = new THREE.CylinderGeometry(0.03, 0.03, 0.09, 8);
+        hinge.rotateX(Math.PI / 2);
+        add(g, hinge, DARK, sx * 0.075, 0.5);
+        rivet(g, sx * 0.075, 0.5, 0.05, 0.014);
+        rivet(g, sx * 0.075, 0.5, -0.05, 0.014);
+      }
+      // 가운데 가시
+      const spike = new THREE.ConeGeometry(0.016, 0.15, 4);
+      add(g, spike, METAL, 0, 0.6);
+      // 집게 두 개: 회전축(피벗)에 매달린 별도 파트. 바깥으로 휘었다가 안쪽으로 갈고리
       const jaw = (sx: number) => {
         const pivot = new THREE.Group();
-        pivot.position.set(sx * 0.07, 0.5, 0);
-        boxAt(pivot, 0.05, 0.22, 0.06, 0.11, METAL, sx * 0.03);
-        boxAt(pivot, 0.05, 0.12, 0.06, 0.25, METAL, -sx * 0.01);
+        pivot.position.set(sx * 0.075, 0.5, 0);
+        const P = (x: number, y: number): [number, number] => [sx * x, y];
+        plate(pivot, [
+          P(-0.025, -0.01), P(0.035, -0.02), P(0.085, 0.06), P(0.095, 0.18), P(0.06, 0.27), P(-0.015, 0.33),
+          P(0.01, 0.25), P(0.04, 0.17), P(0.035, 0.09), P(-0.01, 0.04),
+        ], 0.055, METAL, 0.01);
         g.add(pivot);
         return pivot;
       };
