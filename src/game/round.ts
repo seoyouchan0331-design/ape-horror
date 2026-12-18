@@ -189,6 +189,14 @@ export class Round {
     w.beforeJudge = (prev, now, speed) => this.weaponVsRunners(prev, now, speed);
   }
 
+  /** 내가 몬스터일 때 자유로운 생존자 몸: 조준 보조 반경을 넓히고 팔 닿는 거리를 늘림 */
+  grabBoost(body: RAPIER.RigidBody) {
+    if (!this.iAmMonster || this.phase !== 'hunt') return null;
+    const s = this.survivors.find((p) => p.life === 'free' && p.ape.body.handle === body.handle);
+    if (!s) return null;
+    return { px: move.monsterGrabAssist, reach: Math.max(0, move.monsterGrabReach - move.armReach - 0.7) };
+  }
+
   /**
    * 무기가 지나간 구간이 자유로운 생존자 몸(캡슐)을 지나가면 → 그 자리에서 인형으로 바꿈.
    * 바로 이어서 무기 판정이 그 인형에 대해 이루어지므로, 세기·부위 판정은 잡힌 생존자와 똑같음.
@@ -206,7 +214,7 @@ export class Round {
       const c = this.posOf(p);
       const inside = pts.some((q) => {
         const dy = THREE.MathUtils.clamp(q.y - c.y, -HALF, HALF);
-        return q.distanceTo(new THREE.Vector3(c.x, c.y + dy, c.z)) <= RADIUS + 0.05;
+        return q.distanceTo(new THREE.Vector3(c.x, c.y + dy, c.z)) <= RADIUS + move.weaponRunnerMargin;
       });
       if (!inside) continue;
       this.toDoll(p);
@@ -399,6 +407,21 @@ export class Round {
     if (this.iAmMonster && this.phase === 'hunt') {
       for (const side of ['left', 'right'] as Side[]) {
         const h = this.d.me.hands[side];
+        // 바로 잡기: 생존자 몸을 쥐러 가는 중이고 어깨에서 monsterGrabReach 안이면 손이 닿기를 기다리지 않음
+        // (AI 몬스터가 aiCatchRange 안에서 바로 잡는 것과 같은 규칙)
+        const target = h.pendingBody;
+        const runner = target && this.list.find((p) => p.role === 'survivor' && p.life === 'free' && p.ape.body.handle === target.handle);
+        if (runner) {
+          const sh = this.d.me.shoulderWorld(side, new THREE.Vector3());
+          const c = this.posOf(runner);
+          if (sh.distanceTo(c) <= move.monsterGrabReach) {
+            // 몸 겉면 (내 쪽)을 쥠
+            const toMe = sh.clone().sub(c).setY(0);
+            if (toMe.lengthSq() < 1e-4) toMe.set(0, 0, 1);
+            h.cancelPending();
+            h.grabNow(runner.ape.body, c.clone().addScaledVector(toMe.normalize(), RADIUS));
+          }
+        }
         if (h.hold !== 'object') continue;
         const victim = this.list.find((p) => p.role === 'survivor' && p.life === 'free' && p.ape.body.handle === h.heldBody?.handle);
         if (!victim) continue;

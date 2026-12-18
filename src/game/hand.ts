@@ -66,6 +66,11 @@ export class Hand {
     return new THREE.Vector3(t.x, t.y, t.z);
   }
 
+  /** 쥐러 가고 있는 물체 (없으면 null) */
+  get pendingBody() {
+    return this.pending?.body ?? null;
+  }
+
   get isPending() {
     return this.pending !== null;
   }

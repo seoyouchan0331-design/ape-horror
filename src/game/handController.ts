@@ -45,6 +45,8 @@ export class HandController {
   throwGroup: (body: RAPIER.RigidBody) => RAPIER.RigidBody[] = () => [];
   /** true면 손가락은 무기 조종 전용 (무기를 든 동안). game.ts에서 연결 */
   captured: () => boolean = () => false;
+  /** 물체마다 조준 보조: 화면 반경 배율, 팔 닿는 거리 추가(m). 술래 판에서 내가 몬스터일 때 생존자 몸 (round.ts) */
+  grabBoost: (body: RAPIER.RigidBody) => { px: number; reach: number } | null = () => null;
   /** 지금 화면에 닿아 있는 손가락 위치 — 손가락이 멈춰 있어도 매 프레임 손이 따라가게 */
   private finger: { x: number; y: number } | null = null;
 
@@ -190,10 +192,12 @@ export class HandController {
       if (this.isHeld(prop.body) || !prop.body.isEnabled()) continue; // 꺼진 몸(치워 둔 인형 등)은 안 쥠
       const t = prop.body.translation();
       const c = new THREE.Vector3(t.x, t.y, t.z);
-      if (!reachOk(c, 0.4)) continue;
+      const boost = this.grabBoost(prop.body);
+      if (!reachOk(c, 0.4 + (boost?.reach ?? 0))) continue;
       const s = this.toScreen(c);
       if (!s) continue;
-      const d = Math.hypot(s.x - a.sx, s.y - a.sy);
+      // 보조 반경을 넓힌 물체는 그만큼 가깝게 셈
+      const d = Math.hypot(s.x - a.sx, s.y - a.sy) / (boost?.px ?? 1);
       if (d < bestD) {
         bestD = d;
         best = prop;

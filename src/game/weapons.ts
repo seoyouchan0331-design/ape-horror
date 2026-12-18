@@ -167,6 +167,8 @@ export class WeaponSystem {
   private v = 0;
   private w = 0;
   private finger: { x: number; y: number } | null = null;
+  /** 깊이를 맞춘 목표의 좌우 위치 (어깨 기준 오른쪽 거리). 손가락을 뗀 동안 무기가 그쪽으로 천천히 옮겨 감 (조준 보조) */
+  private lockU: number | null = null;
   /** 무기가 향한 방향 (부드럽게 돌아감 = 무게감) / 날(모서리)이 향한 방향 */
   private dir = new THREE.Vector3(0, 1, 0);
   private edge = new THREE.Vector3(0, 0, -1);
@@ -388,6 +390,8 @@ export class WeaponSystem {
     const maxD = move.armReach + this.def.headAt + 0.3;
     let best: number | null = null;
     let bestLat = move.weaponLockRange;
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    this.lockU = null;
     const targets = [
       ...this.allParts()
         .filter((p) => p !== this.impaled?.part && p !== this.clamped?.part)
@@ -404,6 +408,7 @@ export class WeaponSystem {
       if (lat.length() < bestLat) {
         bestLat = lat.length();
         best = ahead + move.weaponPierce;
+        this.lockU = d.dot(right);
       }
     }
     return best ?? move.weaponRestDepth;
@@ -432,6 +437,10 @@ export class WeaponSystem {
     const { right, up, fwd } = this.axes();
     const head0 = sh.clone().addScaledVector(right, this.u).addScaledVector(up, this.v).addScaledVector(fwd, Math.max(0.3, this.w));
     const wTarget = this.depthTarget(sh, head0, fwd);
+    // 좌우 조준 보조: 손가락을 뗀 동안 무기가 앞의 목표 쪽(좌우)으로 옮겨 감 → 위아래로만 휘둘러도 맞음
+    if (!this.finger && this.lockU !== null && move.weaponAimAssist > 0) {
+      this.u += (this.lockU - this.u) * (1 - Math.exp(-move.weaponAimAssist * dt));
+    }
     const dw = wTarget - this.w;
     this.w += Math.sign(dw) * Math.min(Math.abs(dw), move.weaponDepthSpeed * dt);
     const head = sh.clone().addScaledVector(right, this.u).addScaledVector(up, this.v).addScaledVector(fwd, this.w);
