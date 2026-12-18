@@ -1,10 +1,10 @@
 {
   "name": "Ape Horror",
   "short_name": "Ape Horror",
-  "start_url": "/",
+  "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#0b1a1c",
   "theme_color": "#0b1a1c",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }
