@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Hand } from './hand';
 import type { Prop } from './props';
+import { gore } from './gore';
 
 /**
  * 부위 분리 인형 (기획서 6.1~6.2, 개발 3단계).
@@ -192,6 +193,7 @@ export class Ragdoll {
 
   /** 처음 상태로: 모든 부위 붙이고 내구도 채우고 서 있는 자세로 */
   reset(at = this.home) {
+    gore()?.clearDoll(this);
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       const s = SHAPES[name];
@@ -291,6 +293,13 @@ export class Ragdoll {
     return PART_NAMES.map((n) => ({ body: this.parts[n].body, mesh: this.parts[n].mesh, home: this.home.clone() }));
   }
 
+  /** 관절 자리 (부위 기준 좌표 / 몸통 기준 좌표) — 절단면 위치용 */
+  jointLocal(p: Part) {
+    const s = SHAPES[p.name];
+    const j = new THREE.Vector3(...(s.joint ?? [0, 0, 0]));
+    return { part: j.clone().sub(new THREE.Vector3(...s.offset)), torso: j };
+  }
+
   /** 그 부위가 몸통에 붙는 관절의 지금 위치 (월드) */
   jointPoint(p: Part) {
     const s = SHAPES[p.name];
@@ -320,16 +329,19 @@ export class Ragdoll {
     p.tension = 0;
     const at = v3(p.body.translation());
     if (why !== 'destroyed') this.events.detach(p, at);
+    gore()?.sever(p);
     if (p.name === 'head') this.die('머리가 떨어짐');
   }
 
   damage(p: Part, amount: number) {
     if (p.destroyed || amount <= 0) return;
+    gore()?.damaged(p, amount / Math.max(1, this.maxHp(p.name)));
     p.hp = Math.max(0, p.hp - amount);
     if (p.hp > 0) return;
     p.destroyed = true;
     const at = v3(p.body.translation());
     this.events.destroy(p, at);
+    gore()?.destroyed(p);
     if (p.name === 'head') this.die('머리 파손');
     else if (p.name === 'torso') this.die('몸통 파손');
     if (p.name !== 'torso') this.detach(p, 'destroyed'); // 부서진 머리·팔·다리는 떨어져 나감
@@ -339,6 +351,7 @@ export class Ragdoll {
     if (this.dead) return;
     this.dead = true;
     this.deathReason = reason;
+    gore()?.death(this);
     this.events.death(reason);
   }
 

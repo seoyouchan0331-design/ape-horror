@@ -160,6 +160,12 @@ const defs = {
   heartRange: { label: '몬스터가 이 거리(m) 안이면 심장이 뜀', group: '소리', min: 5, max: 60, step: 1, def: 28 },
   fearVignette: { label: '몬스터가 가까우면 화면 가장자리 붉어짐·흔들림 세기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.8 },
 
+  // ---- 잔혹 효과 (피·상처·장기) [가설] ----
+  goreBlood: { label: '피 양 배율 (0 = 피·상처·장기 효과 모두 끔)', group: '잔혹 효과', min: 0, max: 3, step: 0.1, def: 1.5 },
+  goreGibs: { label: '장기·살점·뼈 조각 수 배율', group: '잔혹 효과', min: 0, max: 2, step: 0.1, def: 1 },
+  goreBleedSec: { label: '잘린 곳에서 피 뿜는 시간 (초)', group: '잔혹 효과', min: 2, max: 30, step: 1, def: 12 },
+  goreScreen: { label: '가까이서 터지면 화면에 피 튐', group: '잔혹 효과', min: 0, max: 1, step: 0.05, def: 0.8 },
+
   // ---- 카메라 / 손맛 ----
   cameraDistance: { label: '카메라 거리 (m)', group: '카메라·손맛', min: 1.5, max: 8, step: 0.1, def: 3.4 },
   cameraHeight: { label: '카메라 높이 (m)', group: '카메라·손맛', min: 0, max: 3, step: 0.05, def: 1.1 },

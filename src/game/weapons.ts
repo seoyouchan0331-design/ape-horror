@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gore } from './gore';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Gesture } from '../input/touch';
@@ -538,6 +539,7 @@ export class WeaponSystem {
   private feel(p: Part, at: THREE.Vector3, strong: boolean, strength: number) {
     this.fx.strike(at, strong, Math.min(1, strength));
     p.flashUntil = performance.now() + (strong ? 180 : 90);
+    gore()?.spray(p, at, strength, strong);
   }
 
   /**

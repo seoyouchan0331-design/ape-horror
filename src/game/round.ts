@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gore } from './gore';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { Player, HALF, RADIUS, type PlayerFeedback, type Side } from './player';
@@ -314,6 +315,7 @@ export class Round {
 
   private newRound(now: number) {
     this.roundNo++;
+    gore()?.clearWorld();
     this.ensurePool(Math.round(move.aiCount));
     this.releaseAiHold();
     this.d.weapons.putAway();

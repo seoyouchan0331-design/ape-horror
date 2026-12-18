@@ -17,6 +17,7 @@ import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 import { Round } from './round';
 import { buildFacility } from './facility';
 import { Ambience } from './ambience';
+import { Gore } from './gore';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
@@ -139,6 +140,7 @@ export async function startGame(app: HTMLElement) {
   const allDolls = () => (round ? [ragdoll, ...round.dolls] : [ragdoll]);
   const allHands = () => (round ? [...handList, ...round.aiHands] : handList);
   const rig = new CameraRig(world, player.body);
+  const goreFx = new Gore(scene, world, rig.camera, fx);
 
   const resize = () => {
     const w = window.innerWidth;
@@ -486,7 +488,7 @@ export async function startGame(app: HTMLElement) {
   const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
 
   // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, round, fixedStep: (n: number) => fixedStep(n), THREE } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, round, goreFx, fixedStep: (n: number) => fixedStep(n), THREE } });
 
   /** 물리 한 단계 (1/60초) */
   function fixedStep(now: number) {
@@ -570,6 +572,7 @@ export async function startGame(app: HTMLElement) {
     if (ragdoll.active && ragdoll.parts.torso.body.translation().y < -10) resetDummy();
 
     fx.update(dt);
+    goreFx.update(dt);
     syncProps(props);
     hands.update();
     for (const d of allDolls()) d.render(allHands()); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀

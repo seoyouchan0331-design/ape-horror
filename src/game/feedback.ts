@@ -170,6 +170,38 @@ export class Feedback implements PlayerFeedback {
     this.shake = Math.max(this.shake, move.shakeOnBeat * 4);
   }
 
+  /** 질척한 살 찢기는 소리 (잔혹 효과). 멀면 작게 */
+  squish(point: THREE.Vector3, strength: number) {
+    const a = this.audio;
+    if (!a || !this.noise || a.state !== 'running') return;
+    const vol = move.thumpVolume * Math.min(1, strength) * Math.max(0, 1 - point.distanceTo(this.listener) / 30);
+    if (vol <= 0.01) return;
+    for (let i = 0; i < 2; i++) {
+      const src = a.createBufferSource();
+      src.buffer = this.noise;
+      src.playbackRate.value = 0.6 + Math.random() * 0.5;
+      const f = a.createBiquadFilter();
+      f.type = 'lowpass';
+      f.Q.value = 6;
+      const t0 = a.currentTime + i * 0.07;
+      f.frequency.setValueAtTime(1800 + Math.random() * 800, t0);
+      f.frequency.exponentialRampToValueAtTime(180, t0 + 0.22);
+      const g = a.createGain();
+      g.gain.setValueAtTime(vol * 0.9, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      src.connect(f).connect(g).connect(a.destination);
+      src.start(t0);
+      src.stop(t0 + 0.3);
+    }
+    this.tone(130, 45, 0.18, vol * 0.5);
+  }
+
+  /** 동맥에서 피 뿜는 소리 (쉬익) */
+  spurt(point: THREE.Vector3, strength: number) {
+    const vol = move.thumpVolume * strength * Math.max(0, 1 - point.distanceTo(this.listener) / 15);
+    this.noiseHit(900, 0.16, vol * 0.5, 'bandpass');
+  }
+
   /** 인형에 큰 충격 (피해가 들어감) */
   hit(point: THREE.Vector3, strength: number) {
     this.tone(150, 60, 0.08, move.thumpVolume * Math.min(0.7, 0.2 + strength * 0.5));
