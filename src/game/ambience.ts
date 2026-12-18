@@ -1,6 +1,5 @@
 import { move } from '../config/movement';
 import type { Feedback } from './feedback';
-import type { Facility } from './facility';
 import type { Round } from './round';
 
 /**
@@ -20,7 +19,6 @@ export class Ambience {
 
   constructor(
     private fx: Feedback,
-    private facility: Facility,
     private vignette: HTMLElement,
   ) {}
 
@@ -85,7 +83,7 @@ export class Ambience {
     // 형광등 깜빡임
     if (now >= this.nextFlicker) {
       this.nextFlicker = now + 4000 + Math.random() * 9000;
-      const at = this.facility.flicker(me);
+      const at = round.map.flicker(me);
       if (at) {
         const d = at.distanceTo(me);
         const vol = move.ambienceVolume * 0.35 * Math.max(0, 1 - d / 30);
@@ -98,7 +96,7 @@ export class Ambience {
         }
       }
     }
-    this.facility.updateFlicker(now);
+    round.map.updateFlicker(now, dt);
 
     // 심장 박동 + 공포 화면 (내가 생존자, 살아 있고, 사냥 중)
     let k = 0;

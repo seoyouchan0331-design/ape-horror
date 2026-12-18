@@ -487,3 +487,9 @@ html, body {
 #start-overlay .more .multi button, #start-overlay .more .multi input { font-size: 15px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ui-border); background: #2a2010; color: #eadfb8; }
 #start-overlay .more .multi input { width: 100px; text-align: center; letter-spacing: 4px; text-transform: uppercase; background: #fff; color: #111; }
 #start-overlay .more .join { display: flex; gap: 6px; }
+
+/* 맵 고르기 (8단계 C) */
+#start-overlay .lobby .maps { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; }
+#start-overlay .lobby .maps span { color: #d8ece8; font-size: 15px; margin-right: 2px; }
+#start-overlay .lobby .maps button { min-width: 0; font-size: 14px; padding: 6px 10px; background: #13292a; color: #d8ece8; border: 1px solid #2f5a5a; font-weight: 400; }
+#start-overlay .lobby .maps button.on { background: #f2c94c; color: #1b1b1b; border-color: #f2c94c; font-weight: 700; }

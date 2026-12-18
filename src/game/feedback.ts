@@ -154,6 +154,13 @@ export class Feedback implements PlayerFeedback {
     this.shake = Math.max(this.shake, move.shakeOnBeat * (3 + power * 3));
   }
 
+  /** 물에 떨어짐: 첨벙 (수영장 맵) */
+  splash(point: THREE.Vector3, power: number) {
+    this.noiseHit(1300, 0.35, move.thumpVolume * Math.min(1, 0.35 + power * 0.35), 'bandpass');
+    this.noiseHit(450, 0.25, move.thumpVolume * 0.4);
+    this.spawnDust(point, 6 + Math.round(power * 6));
+  }
+
   /** 인형 부위가 떨어져 나감: 날카로운 "뚝" */
   snap(point: THREE.Vector3) {
     this.tone(520, 90, 0.1, move.thumpVolume * 0.6);

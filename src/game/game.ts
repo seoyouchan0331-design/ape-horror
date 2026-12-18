@@ -15,7 +15,8 @@ import { Ragdoll, PART_NAMES, PART_LABEL } from './ragdoll';
 import { WeaponSystem } from './weapons';
 import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 import { Round } from './round';
-import { buildFacility } from './facility';
+import { BACKROOMS, WATER_Y, buildFacility } from './facility';
+import { POOLROOMS } from './poolrooms';
 import { Ambience } from './ambience';
 import { Abilities } from './abilities';
 import { Gore } from './gore';
@@ -79,6 +80,7 @@ export async function startGame(app: HTMLElement) {
       <div class="title">APE HORROR<small>가제 · 술래 모드</small></div>
       <div class="lobby" id="lobby" hidden>
         <button id="btn-ai">AI랑 하기</button>
+        <div class="maps" id="map-pick"><span>맵</span><button data-map="random">무작위</button><button data-map="office">노란 사무실</button><button data-map="pool">물에 잠긴 수영장</button></div>
         <button id="btn-solo">연습장</button>
       </div>
       <div class="tap" id="start-tap">불러오는 중…</div>
@@ -111,8 +113,8 @@ export async function startGame(app: HTMLElement) {
   const handholds = buildLevel(scene, world);
   const props = buildProps(scene, world);
   // 술래 맵 (7단계): 연습장에서 멀리 떨어진 곳에 미리 지어 둠
-  const facility = buildFacility(scene, world);
-  props.push(...facility.props);
+  const maps = [buildFacility(scene, world, BACKROOMS), buildFacility(scene, world, POOLROOMS)];
+  for (const m of maps) props.push(...m.props);
 
   const fx = new Feedback(scene);
   const player = new Player(world, scene, SPAWN, fx);
@@ -164,9 +166,9 @@ export async function startGame(app: HTMLElement) {
   // 무기 (4단계): R 꺼내기/넣기, T 종류 바꾸기. 무기를 든 동안 손가락은 무기 직접 조종
   weapons = new WeaponSystem(world, scene, rig.camera, player, allDolls, fx);
   // 술래 판 (6단계)
-  round = new Round({ world, scene, fx, me: player, weapons, grabbables, baseGrabbables, facility });
+  round = new Round({ world, scene, fx, me: player, weapons, grabbables, baseGrabbables, maps });
   // 7단계 사운드·화면 효과 (술래 판 분위기)
-  const ambience = new Ambience(fx, facility, $('fear-vignette'));
+  const ambience = new Ambience(fx, $('fear-vignette'));
   for (const b of round.aiBodies) noDamageBodies.add(b.handle);
   // 무기를 들면 손가락은 무기 조종 / 잡혀 있으면 손 조작 잠김
   hands.captured = () => weapons!.side !== null || round!.meLocked;
@@ -239,6 +241,7 @@ export async function startGame(app: HTMLElement) {
   const overlay = $('start-overlay');
   // 조작법(? 버튼): 시작하고 잠깐 보였다가 숨김. 누르면 계속 보임 / 다시 누르면 숨김
   let helpUntil = 0;
+  let underwater = false;
   let helpPinned = false;
   $('btn-help').onclick = () => {
     const shown = helpPinned || performance.now() < helpUntil;
@@ -278,7 +281,6 @@ export async function startGame(app: HTMLElement) {
       resetDummy();
       ragdoll.setActive(false);
       $('btn-dummy').hidden = true;
-      facility.enter(scene);
       ambience.start();
       round!.start(performance.now());
       return;
@@ -295,6 +297,15 @@ export async function startGame(app: HTMLElement) {
     void net.start(code, mode === 'host');
     $('btn-mic').hidden = false;
   };
+  // 맵 고르기 (기억해 둠)
+  const MAP_KEY = 'ape-horror.map';
+  const pickMap = (id: string) => {
+    round!.mapChoice = id;
+    localStorage.setItem(MAP_KEY, id);
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#map-pick button')) b.classList.toggle('on', b.dataset.map === id);
+  };
+  pickMap(localStorage.getItem(MAP_KEY) ?? 'random');
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#map-pick button')) b.onclick = () => pickMap(b.dataset.map!);
   $('btn-ai').onclick = () => begin('ai');
   $('btn-solo').onclick = () => begin('solo');
   $('btn-host').onclick = () => begin('host');
@@ -442,7 +453,7 @@ export async function startGame(app: HTMLElement) {
 
     // 가운데 큰 글자 (판 시작·숨는 시간)
     let big = '';
-    if (r.phase === 'intro') big = r.iAmMonster ? `이번 판 몬스터는…<br/><b>나! (${r.monsterInfo.name})</b><br/><small>${r.monsterInfo.hint}</small>` : `이번 판 몬스터는…<br/><b>${r.monster!.name} (${r.monsterInfo.name})</b>`;
+    if (r.phase === 'intro') big = `<small>맵: ${r.map.name}</small><br/>` + (r.iAmMonster ? `이번 판 몬스터는…<br/><b>나! (${r.monsterInfo.name})</b><br/><small>${r.monsterInfo.hint}</small>` : `이번 판 몬스터는…<br/><b>${r.monster!.name} (${r.monsterInfo.name})</b>`);
     else if (r.phase === 'hide' && !r.iAmMonster) big = `숨어라!<br/><b>${left}</b>초 뒤 몬스터가 풀려나요`;
     center.hidden = !big;
     if (big) center.innerHTML = big;
@@ -608,6 +619,13 @@ export async function startGame(app: HTMLElement) {
     const lv = follow ? follow.body.linvel() : player.body.linvel();
     rig.update(dt, p, fx.shake, Math.hypot(lv.x, lv.z));
     rig.firstPerson = fp;
+    // 수영장 맵: 카메라가 물속이면 화면이 푸르고 뿌옇게
+    const cam = rig.camera.position;
+    const uw = !!round?.active && cam.y < WATER_Y && round.map.nav.inWater(cam);
+    if (uw !== underwater) {
+      underwater = uw;
+      round!.map.underwaterView(scene, uw);
+    }
     updateHud(now);
     renderer.render(scene, rig.camera);
   });

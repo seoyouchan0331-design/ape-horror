@@ -180,6 +180,11 @@ const defs = {
   hammerSlamCooldownMs: { label: '분쇄자: 충격파 다시 쓰기까지 (ms)', group: '몬스터 능력', min: 0, max: 10000, step: 100, def: 1500 },
   aiSlamRange: { label: 'AI 분쇄자: 생존자가 이 거리(m) 안이면 뛰어올라 내리찍음', group: '몬스터 능력', min: 1, max: 12, step: 0.5, def: 6 },
 
+  // ---- 수영장 맵 (8단계 C) ----
+  waterDrag: { label: '얕은 물 저항 (클수록 물에서 느림, 1초에 줄어드는 비율)', group: '맵', min: 0, max: 6, step: 0.1, def: 1.4 },
+  waterDragDeep: { label: '깊은 풀 저항 (헤엄치듯 느림)', group: '맵', min: 0, max: 10, step: 0.1, def: 3.2 },
+  waterHideRange: { label: '깊은 물속에 잠긴 몸이 보이는 거리 (m)', group: '맵', min: 0, max: 30, step: 0.5, def: 5 },
+
   // ---- 화면 (성능) ----
   renderScale: { label: '화질 (화면 해상도 배율, 낮을수록 빠름·흐림. iPad 레티나는 최대 2)', group: '화면', min: 0.5, max: 2, step: 0.25, def: 1.25 },
   showFps: { label: 'FPS 표시 (0=끔 / 1=켬)', group: '화면', min: 0, max: 1, step: 1, def: 1 },

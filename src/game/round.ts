@@ -11,7 +11,7 @@ import { WEAPON_KINDS, buildWeaponMesh, type Seg, type WeaponKind, type WeaponSy
 import type { Feedback } from './feedback';
 import type { Prop } from './props';
 import type { Hand } from './hand';
-import { CELL, type Facility } from './facility';
+import { CELL, WATER_Y, type Facility } from './facility';
 import { QUERY_NO_HANDS } from './physicsGroups';
 
 /**
@@ -69,6 +69,8 @@ export interface Participant {
   searchUntil: number;
   /** 생존자: 지난번 잰 몬스터와의 거리 (다가오는지 판단) */
   lastMonsterDist: number;
+  /** 물에 들어가 있는지 (첨벙 소리용) */
+  wet: boolean;
 }
 
 interface AiHold {
@@ -90,8 +92,8 @@ export interface RoundDeps {
   grabbables: Prop[];
   /** 연습장 물건·더미 인형 (판 동안 쥘 수 있는 것에 같이 넣음) */
   baseGrabbables: Prop[];
-  /** 술래 맵 (7단계: 연구 시설) — 시작 위치·길 그래프 */
-  facility: Facility;
+  /** 술래 맵들 (7단계 노란 사무실, 8단계 수영장) — 판마다 하나를 골라 씀 */
+  maps: Facility[];
 }
 
 export class Round {
@@ -100,6 +102,10 @@ export class Round {
   phaseEnd = 0;
   roundNo = 0;
   monster: Participant | null = null;
+  /** 지금 판 맵 · 맵 고르기 ('random' 또는 맵 id, 시작 화면에서 정함) */
+  map: Facility;
+  mapChoice = 'random';
+  private lastMapAt = new Map<string, number>();
   readonly list: Participant[] = [];
   /** 결과 문구 */
   resultText = '';
@@ -123,6 +129,7 @@ export class Round {
   private meP: Participant;
 
   constructor(private d: RoundDeps) {
+    this.map = d.maps[0];
     this.meP = this.makeParticipant(0, '나', true, d.me);
     this.hookWeapons();
     // 소나 핑 표시: 벽 너머로도 보이는 빨간 기둥 (깊이 검사 끔)
@@ -143,13 +150,13 @@ export class Round {
     return this.meP;
   }
   get monsterSpawn() {
-    return this.d.facility.monsterSpawn;
+    return this.map.monsterSpawn;
   }
   get survivorSpawn() {
-    return this.d.facility.survivorSpawn;
+    return this.map.survivorSpawn;
   }
   private get nav() {
-    return this.d.facility.nav;
+    return this.map.nav;
   }
   get active() {
     return this.phase !== 'idle';
@@ -208,9 +215,10 @@ export class Round {
       rushing: false,
       searchUntil: 0,
       lastMonsterDist: 1e9,
+      wet: false,
     };
     const fx = this.d.fx;
-    p.doll = new Ragdoll(this.d.world, this.d.scene, this.d.facility.survivorSpawn, {
+    p.doll = new Ragdoll(this.d.world, this.d.scene, this.map.survivorSpawn, {
       detach: (_part, at) => fx.snap(at),
       destroy: (_part, at) => fx.crunch(at),
       hit: (_part, at, s) => fx.hit(at, s),
@@ -376,8 +384,23 @@ export class Round {
     this.newRound(now);
   }
 
+  /** 이번 판 맵: 고른 맵, 무작위면 가장 오래 안 한 맵 (처음엔 새 맵부터) */
+  private pickMap(now: number) {
+    const maps = this.d.maps;
+    let next = maps.find((m) => m.id === this.mapChoice);
+    if (!next) {
+      const order = [...maps].reverse(); // 나중에 추가된 맵(새 맵)이 먼저
+      next = order.reduce((a, b) => ((this.lastMapAt.get(b.id) ?? -1) < (this.lastMapAt.get(a.id) ?? -1) ? b : a));
+    }
+    this.lastMapAt.set(next.id, now);
+    for (const m of maps) if (m !== next) m.exit();
+    this.map = next;
+    next.enter(this.d.scene);
+  }
+
   private newRound(now: number) {
     this.roundNo++;
+    this.pickMap(now);
     gore()?.clearWorld();
     abilities()?.clear();
     this.visited.clear();
@@ -640,10 +663,38 @@ export class Round {
         else this.thinkSurvivor(p, now, dt);
       }
     }
+    this.waterDrag(dt);
     for (const p of this.pool) p.ape.fixedUpdate(dt, now);
 
     // 승패: 생존자 전원 처치 → 몬스터 승리
     if (this.phase === 'hunt' && this.aliveCount === 0) this.finish(now, true);
+  }
+
+  /**
+   * 물 (수영장 맵): 물속에서 달리면 느려짐 (얕은 물 waterDrag, 깊은 풀 waterDragDeep).
+   * 깊은 풀에서는 천천히 가라앉고, 물에 세게 떨어지면 첨벙.
+   */
+  private waterDrag(dt: number) {
+    const nav = this.map.nav;
+    for (const p of this.list) {
+      if (!p.ape.active) continue;
+      const b = p.ape.body;
+      const t = b.translation();
+      const at = new THREE.Vector3(t.x, t.y, t.z);
+      const depth = nav.waterDepth(at);
+      const wet = depth > 0 && t.y - 0.45 * p.ape.size < WATER_Y;
+      const v = b.linvel();
+      if (wet && !p.wet && v.y < -5) {
+        this.d.fx.splash(new THREE.Vector3(t.x, WATER_Y, t.z), Math.min(2, -v.y / 6));
+      }
+      p.wet = wet;
+      if (!wet) continue;
+      const deep = depth > 0.8;
+      const k = deep ? move.waterDragDeep : move.waterDrag;
+      const f = Math.exp(-k * dt);
+      const fy = deep && t.y < WATER_Y ? Math.exp(-2.5 * dt) : 1;
+      b.setLinvel({ x: v.x * f, y: v.y * fy, z: v.z * f }, true);
+    }
   }
 
   private ping(now: number) {
@@ -683,6 +734,8 @@ export class Round {
     const dist = dir.length();
     if (dist > range) return false;
     if (dist < 0.01) return true;
+    // 깊은 물속에 잠긴 몸은 가까이서만 보임 (수영장 맵)
+    if (to.y < WATER_Y - 0.25 && this.map.nav.inWater(to) && dist > move.waterHideRange) return false;
     dir.divideScalar(dist);
     const ray = new RAPIER.Ray(from, dir);
     const hit = this.d.world.castRay(ray, dist, true, undefined, QUERY_NO_HANDS, undefined, a.ape.body, (c) => {
