@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cloneModel, onModels, type ModelSet } from './models';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { Hand } from './hand';
@@ -72,6 +73,11 @@ export class Player {
   /** 몸통 모양 (손으로 쥘 때 강조 표시용) */
   bodyMesh!: THREE.Mesh;
   private looks: { mat: THREE.MeshStandardMaterial; color: number }[] = [];
+  /** Blender 모델 (있으면): 유인원 몸 / 몬스터 몸, 팔·손 모델 */
+  private apeVis: THREE.Group | null = null;
+  private monVis: THREE.Group | null = null;
+  private monsterLook = false;
+  private armVis: Record<Side, { ape: THREE.Object3D; mon: THREE.Object3D; apeHand: THREE.Object3D; monHand: THREE.Object3D; handTints: THREE.MeshLambertMaterial[] }> | null = null;
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
   grounded = false;
@@ -148,6 +154,45 @@ export class Player {
       };
     };
     this.arms = { left: mkArm('left'), right: mkArm('right') };
+    onModels((m) => this.useModels(m));
+  }
+
+  /** Blender 모델로 바꿔 입기 (상자 모양은 지움, 팔·손 상자는 안 보이게만) */
+  private useModels(m: ModelSet) {
+    for (const c of [...this.root.children]) this.root.remove(c);
+    const ape = new THREE.Group();
+    const put = (name: string, x: number, y: number, z: number) => {
+      const src = m.ape[name];
+      if (!src) return;
+      const o = cloneModel(src).obj;
+      o.position.set(x, y, z);
+      ape.add(o);
+    };
+    put('torso', 0, -0.02, 0);
+    put('head', 0, 0.46, 0.02);
+    put('legL', 0.13, -0.45, 0);
+    put('legR', -0.13, -0.45, 0);
+    const mon = new THREE.Group();
+    if (m.monster.body) mon.add(cloneModel(m.monster.body).obj);
+    this.root.add(ape, mon);
+    this.apeVis = ape;
+    this.monVis = mon;
+    const vis = {} as NonNullable<typeof this.armVis>;
+    for (const side of ['left', 'right'] as Side[]) {
+      const a = this.arms[side];
+      (a.armMesh.material as THREE.Material).visible = false;
+      (a.handMesh.material as THREE.Material).visible = false;
+      const apeArm = cloneModel(m.ape.arm).obj;
+      const monArm = cloneModel(m.monster.arm).obj;
+      const apeHand = cloneModel(m.ape.hand);
+      const monHand = cloneModel(m.monster.hand);
+      if (side === 'right') monHand.obj.scale.x *= -1; // 갈고리 엄지가 안쪽으로
+      a.armMesh.add(apeArm, monArm);
+      a.handMesh.add(apeHand.obj, monHand.obj);
+      vis[side] = { ape: apeArm, mon: monArm, apeHand: apeHand.obj, monHand: monHand.obj, handTints: [...apeHand.tints, ...monHand.tints].map((t) => t.mat) };
+    }
+    this.armVis = vis;
+    this.setMonsterLook(this.monsterLook);
   }
 
   private makeCollider() {
@@ -564,6 +609,14 @@ export class Player {
 
   /** 몬스터 모습: 붉은 털 (크기는 setSize) */
   setMonsterLook(on: boolean) {
+    this.monsterLook = on;
+    if (this.armVis) {
+      for (const v of Object.values(this.armVis)) {
+        v.ape.visible = v.apeHand.visible = !on;
+        v.mon.visible = v.monHand.visible = on;
+      }
+      return;
+    }
     if (!this.looks.length) {
       const mats = new Set<THREE.MeshStandardMaterial>();
       this.root.traverse((o) => {
@@ -608,7 +661,10 @@ export class Player {
     if (!this.active) return;
     const p = this.body.translation();
     this.root.position.set(p.x, p.y, p.z);
-    for (const c of this.root.children) c.visible = !this.hideBody;
+    if (this.apeVis && this.monVis) {
+      this.apeVis.visible = !this.hideBody && !this.monsterLook;
+      this.monVis.visible = !this.hideBody && this.monsterLook;
+    } else for (const c of this.root.children) c.visible = !this.hideBody;
     this.root.rotation.set(0, this.facing, 0);
     // 비틀거림: 몸이 좌우로 휘청
     const stag = Math.max(0, this.staggerUntil - now) / Math.max(1, move.staggerMs);
@@ -640,6 +696,7 @@ export class Player {
       // 터치로 조작 중인 손은 노랗게, 무언가 쥐고 있으면 주황으로 빛남
       const mat = arm.handMesh.material as THREE.MeshStandardMaterial;
       mat.emissive.setHex(hand.hold !== 'none' ? 0x8a3000 : arm.side === this.activeSide ? 0x5a4600 : 0x000000);
+      if (this.armVis) for (const t of this.armVis[arm.side].handTints) t.emissive.copy(mat.emissive);
 
       const shoulder = this.shoulderWorld(arm.side, new THREE.Vector3());
       const d = tmpV.copy(arm.hand).sub(shoulder);

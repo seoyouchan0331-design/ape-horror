@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Hand } from './hand';
 import type { Prop } from './props';
+import { cloneModel, onModels } from './models';
 
 /**
  * 부위 분리 인형 (기획서 6.1~6.2, 개발 3단계).
@@ -46,6 +47,8 @@ const SHAPES: Record<PartName, PartShape> = {
 };
 const SKIN = 0xd4a27c;
 const BROKEN = 0x3b3633;
+const BROKEN_C = new THREE.Color(BROKEN);
+const WHITE = new THREE.Color(0xffffff);
 
 export interface Part {
   /** 이 부위가 속한 인형 (여러 인형이 있을 때 무기 판정용) */
@@ -69,6 +72,8 @@ export interface Part {
   hitStep: number;
   /** 이 시각(performance.now)까지 하얗게 번쩍임 (타격 표시) */
   flashUntil: number;
+  /** Blender 모델을 쓰면: 모델 재질과 원래 색 (다침·번쩍 표시용) */
+  tints: { mat: THREE.MeshLambertMaterial; base: THREE.Color }[];
 }
 
 export interface RagdollEvents {
@@ -120,10 +125,24 @@ export class Ragdoll {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), mat);
       this.decorate(name, mesh);
       scene.add(mesh);
-      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0 };
+      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0, tints: [] };
       this.byCollider.set(collider.handle, parts[name]);
     }
     this.parts = parts;
+    // Blender 모델이 준비되면 상자 대신 모델을 보여 줌 (상자는 판정용으로 남고 안 보이게)
+    onModels((m) => {
+      for (const name of PART_NAMES) {
+        const src = m.ape[name];
+        if (!src) continue;
+        const p = this.parts[name];
+        for (const c of [...p.mesh.children]) if (!c.userData.gore) p.mesh.remove(c);
+        const { obj, tints } = cloneModel(src);
+        obj.userData.model = true;
+        p.mesh.add(obj);
+        p.mat.visible = false;
+        p.tints = tints;
+      }
+    });
     this.reset();
   }
 
@@ -416,7 +435,12 @@ export class Ragdoll {
       p.mesh.quaternion.set(r.x, r.y, r.z, r.w);
       const hp01 = p.hp / Math.max(1, this.maxHp(name));
       p.mat.color.setHex(SHAPES[name].color).lerp(new THREE.Color(BROKEN), (1 - hp01) * 0.7);
-      if (performance.now() < p.flashUntil) p.mat.color.lerp(new THREE.Color(0xffffff), 0.75); // 맞은 순간 번쩍
+      const flash = performance.now() < p.flashUntil;
+      if (flash) p.mat.color.lerp(WHITE, 0.75); // 맞은 순간 번쩍
+      for (const t of p.tints) {
+        t.mat.color.copy(t.base).lerp(BROKEN_C, (1 - hp01) * 0.6);
+        if (flash) t.mat.color.lerp(WHITE, 0.75);
+      }
       if (p.destroyed) p.mesh.scale.set(1.2, 0.45, 1.2);
       else {
         const sq = Math.max(0, ...hands.filter((h) => h.heldBody?.handle === p.body.handle).map((h) => h.squeeze));

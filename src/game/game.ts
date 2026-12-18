@@ -17,6 +17,7 @@ import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 import { Round } from './round';
 import { buildFacility } from './facility';
 import { Ambience } from './ambience';
+import { loadModels } from './models';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
@@ -109,6 +110,7 @@ export async function startGame(app: HTMLElement) {
   const handholds = buildLevel(scene, world);
   const props = buildProps(scene, world);
   // 술래 맵 (7단계): 연습장에서 멀리 떨어진 곳에 미리 지어 둠
+  loadModels();
   const facility = buildFacility(scene, world);
   props.push(...facility.props);
 
