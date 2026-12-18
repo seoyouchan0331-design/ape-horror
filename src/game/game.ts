@@ -11,10 +11,13 @@ import { CameraRig } from './cameraRig';
 import { createTuningPanel } from './tuningPanel';
 import { buildProps, syncProps } from './props';
 import { HandController } from './handController';
+import { Ragdoll, PART_NAMES, PART_LABEL } from './ragdoll';
 
 const FIXED_DT = 1 / 60;
+/** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
+const DUMMY_HOME = new THREE.Vector3(2.6, 0.62, 8.2);
 
-/** 1~2단계: 오프라인 1인 이동 + 손 조작 프로토타입 */
+/** 1~3단계: 오프라인 1인 이동 + 손 조작 + 부위 분리 인형 프로토타입 */
 export async function startGame(app: HTMLElement) {
   app.innerHTML = `
     <div id="view"></div>
@@ -28,6 +31,10 @@ export async function startGame(app: HTMLElement) {
       </div>
       조작 손: <b id="st-hand">오른손</b> · <b id="st-hold">비어 있음</b>
     </div>
+    <div id="hud-dummy" class="hud">
+      <div class="dummy-title">더미 인형 <span id="dummy-dead"></span></div>
+      <div id="dummy-parts"></div>
+    </div>
     <div id="charge" hidden><div></div></div>
     <div id="squeeze" hidden><div></div></div>
     <div id="aim-cursor" hidden></div>
@@ -38,12 +45,13 @@ export async function startGame(app: HTMLElement) {
     </div>
     <div id="buttons">
       <button id="btn-respawn">처음 위치로</button>
+      <button id="btn-dummy">인형 리셋</button>
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
-      <h1>2단계 · 손 조작 테스트</h1>
-      <p>Q/E로 달리고, 물건 근처를 누르고 끌어서 쥐고, 빠르게 끌다 놓아서 던져 보세요.<br/>
-      앞에 상자·공·판자가 있고, 왼쪽에는 매달릴 수 있는 노란 철봉이 있습니다.</p>
+      <h1>3단계 · 부위 분리 인형 테스트</h1>
+      <p>오른쪽 앞의 더미 인형을 쥐고 던지고, 꾹 눌러 쥐어짜 보세요.<br/>
+      한 손으로 팔을 쥐고 → <b>Shift</b> → 다른 손으로 몸통을 쥐고 → 반대로 끌면 팔이 뜯어집니다.</p>
       <div class="tap" id="start-tap">불러오는 중…</div>
     </div>
   `;
@@ -63,6 +71,24 @@ export async function startGame(app: HTMLElement) {
 
   const fx = new Feedback(scene);
   const player = new Player(world, scene, SPAWN, fx);
+  const handList = [player.hands.left, player.hands.right];
+
+  // 더미 인형 (3단계). 판정은 ragdoll.ts, 연출(소리·먼지)은 여기서 연결 (기획서 6.6: 판정과 연출 분리)
+  const ragdoll = new Ragdoll(world, scene, DUMMY_HOME, {
+    detach: (_p, at) => fx.snap(at),
+    destroy: (_p, at) => fx.crunch(at),
+    hit: (_p, at, s) => fx.hit(at, s),
+    death: () => {},
+  });
+  const resetDummy = () => {
+    for (const h of handList) if (ragdoll.partOf(h.heldBody)) h.release();
+    ragdoll.reset();
+  };
+  // 손으로 쥘 수 있는 것 = 물건 + 인형 부위
+  const grabbables = [...props, ...ragdoll.asProps()];
+  const events = new RAPIER.EventQueue(true);
+  // 플레이어 몸·손과 부딪힌 건 피해로 안 침 (벽·바닥·물건·다른 부위와의 충격만)
+  const noDamageBodies = new Set([player.body.handle, ...handList.map((h) => h.body.handle)]);
   const rig = new CameraRig(world, player.body);
 
   const resize = () => {
@@ -80,7 +106,8 @@ export async function startGame(app: HTMLElement) {
   const keyQueue: KeyEventInfo[] = [];
   keyboard.onEvent((e) => keyQueue.push(e));
   // 손 조작: 한 손가락 = 손, 두 손가락 = 시점 (기획서 3.2)
-  const hands = new HandController(world, rig.camera, player, props, handholds, fx, touch, scene);
+  const hands = new HandController(world, rig.camera, player, grabbables, handholds, fx, touch, scene);
+  hands.throwGroup = (b) => ragdoll.connectedBodies(b);
   touch.onGesture((g) => {
     if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);
     hands.onGesture(g);
@@ -108,6 +135,7 @@ export async function startGame(app: HTMLElement) {
   const tuning = createTuningPanel(app);
   $('btn-tune').onclick = () => tuning.toggle();
   $('btn-respawn').onclick = () => player.respawn(SPAWN);
+  $('btn-dummy').onclick = resetDummy;
   const overlay = $('start-overlay');
   $('start-tap').textContent = '탭해서 시작';
   overlay.addEventListener('pointerdown', (e) => {
@@ -161,13 +189,58 @@ export async function startGame(app: HTMLElement) {
     const sq = Math.max(player.hands.left.squeeze, player.hands.right.squeeze);
     squeezeEl.hidden = sq <= 0;
     squeezeBar.style.width = `${sq * 100}%`;
+
+    // 더미 인형 상태: 부위별 내구도 막대 + 관절에 걸린 힘
+    $('dummy-dead').textContent = ragdoll.dead ? `· 사망 (${ragdoll.deathReason})` : '';
+    for (const name of PART_NAMES) {
+      const p = ragdoll.parts[name];
+      const row = dummyRows[name];
+      const hp01 = p.hp / Math.max(1, ragdoll.maxHp(name));
+      row.bar.style.width = `${hp01 * 100}%`;
+      row.state.textContent = p.destroyed
+        ? '파손'
+        : !p.attached
+          ? '떨어짐'
+          : p.tension > 1
+            ? `당김 ${Math.round(p.tension)}N`
+            : '';
+      row.el.classList.toggle('off', !p.attached || p.destroyed);
+    }
   }
+  const dummyRows = Object.fromEntries(
+    PART_NAMES.map((name) => {
+      const el = document.createElement('div');
+      el.className = 'dummy-row';
+      el.innerHTML = `<span class="nm">${PART_LABEL[name]}</span><span class="hp"><i></i></span><span class="st"></span>`;
+      $('dummy-parts').appendChild(el);
+      return [name, { el, bar: el.querySelector('i') as HTMLElement, state: el.querySelector('.st') as HTMLElement }];
+    }),
+  ) as unknown as Record<(typeof PART_NAMES)[number], { el: HTMLElement; bar: HTMLElement; state: HTMLElement }>;
   const aimEl = $('aim-cursor');
   const squeezeEl = $('squeeze');
   const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
 
   // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, THREE } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, fixedStep: (n: number) => fixedStep(n), THREE } });
+
+  /** 물리 한 단계 (1/60초) */
+  function fixedStep(now: number) {
+    player.fixedUpdate(FIXED_DT, now);
+    ragdoll.fixedUpdate(FIXED_DT, handList);
+    world.step(events);
+    events.drainContactForceEvents((e) => {
+      for (const [mine, other] of [
+        [e.collider1(), e.collider2()],
+        [e.collider2(), e.collider1()],
+      ]) {
+        const part = ragdoll.partOfCollider(mine);
+        if (!part) continue;
+        const otherBody = world.getCollider(other)?.parent();
+        if (otherBody && noDamageBodies.has(otherBody.handle)) continue;
+        ragdoll.onContactForce(part);
+      }
+    });
+  }
 
   // ---- 게임 루프 (물리는 1/60초 고정 간격) ----
   const moveDir = new THREE.Vector3();
@@ -197,16 +270,17 @@ export async function startGame(app: HTMLElement) {
     world.gravity = { x: 0, y: -move.gravity, z: 0 };
     acc += dt;
     while (acc >= FIXED_DT) {
-      player.fixedUpdate(FIXED_DT, now);
-      world.step();
+      fixedStep(now);
       acc -= FIXED_DT;
     }
 
     if (player.body.translation().y < -10) player.respawn(SPAWN);
+    if (ragdoll.parts.torso.body.translation().y < -10) resetDummy();
 
     fx.update(dt);
     syncProps(props);
     hands.update();
+    ragdoll.render(handList); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀
     player.render(dt, now);
     const p = player.body.translation();
     const lv = player.body.linvel();

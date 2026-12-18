@@ -168,3 +168,14 @@ html, body {
   box-shadow: 0 0 10px rgba(255, 59, 48, 0.85);
 }
 #aim-cursor.far::after { background: #ff3b30; }
+
+/* 더미 인형 상태 (3단계) */
+#hud-dummy { top: max(60px, calc(env(safe-area-inset-top) + 50px)); right: 10px; min-width: 190px; font-size: 12px; }
+#hud-dummy .dummy-title { font-weight: 700; margin-bottom: 4px; }
+#dummy-dead { color: #ff6b5c; }
+.dummy-row { display: flex; align-items: center; gap: 6px; height: 16px; }
+.dummy-row .nm { width: 44px; }
+.dummy-row .hp { flex: 0 0 70px; height: 6px; background: #1d3a3b; border-radius: 3px; overflow: hidden; }
+.dummy-row .hp i { display: block; height: 100%; background: #f2c94c; }
+.dummy-row .st { color: #ff9a6c; white-space: nowrap; }
+.dummy-row.off { opacity: 0.45; }

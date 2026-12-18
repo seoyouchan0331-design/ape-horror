@@ -28,6 +28,8 @@ export class Hand {
   mode: 'loco' | 'touch' = 'loco';
   hold: HoldKind = 'none';
   heldBody: RAPIER.RigidBody | null = null;
+  /** 이번 물리 단계에 손이 낸 힘 (N) — 쥔 물건을 당기는 힘으로 봄 (인형 관절 판정용) */
+  readonly lastForce = new THREE.Vector3();
   /** 목표 위치 (플레이어 몸 중심 기준 오프셋) — 몸이 움직이면 같이 따라감 */
   readonly targetLocal = new THREE.Vector3();
   /** 손가락이 화면에 닿아 드래그 중인지 */
@@ -184,6 +186,7 @@ export class Hand {
   }
 
   fixedUpdate(dt: number, _now?: number) {
+    this.lastForce.set(0, 0, 0);
     if (this.mode !== 'touch') return;
     if (Math.abs(this.collider.mass() - move.handMass) > 1e-3) this.collider.setMass(move.handMass);
 
@@ -240,6 +243,7 @@ export class Hand {
     force.y += heldMass * -this.world.gravity.y;
     if (force.length() > move.handMaxForce) force.setLength(move.handMaxForce);
     this.body.applyImpulse({ x: force.x * dt, y: force.y * dt, z: force.z * dt }, true);
+    this.lastForce.copy(force);
 
     if (rel.length() > move.handMaxSpeed) {
       rel.setLength(move.handMaxSpeed);

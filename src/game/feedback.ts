@@ -105,6 +105,28 @@ export class Feedback implements PlayerFeedback {
     this.noiseHit(500 + power * 1500, 0.25, move.thumpVolume * 0.4, 'bandpass');
   }
 
+  /** 인형 부위가 떨어져 나감: 날카로운 "뚝" */
+  snap(point: THREE.Vector3) {
+    this.tone(520, 90, 0.1, move.thumpVolume * 0.6);
+    this.noiseHit(2400, 0.07, move.thumpVolume * 0.5, 'highpass');
+    this.spawnDust(point, 8);
+    this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
+  }
+
+  /** 인형 부위 파손(내구도 0): 둔탁한 "우직" */
+  crunch(point: THREE.Vector3) {
+    this.tone(90, 40, 0.2, move.thumpVolume * 0.8);
+    this.noiseHit(500, 0.18, move.thumpVolume * 0.6);
+    this.spawnDust(point, 10);
+    this.shake = Math.max(this.shake, move.shakeOnBeat * 4);
+  }
+
+  /** 인형에 큰 충격 (피해가 들어감) */
+  hit(point: THREE.Vector3, strength: number) {
+    this.tone(150, 60, 0.08, move.thumpVolume * Math.min(0.7, 0.2 + strength * 0.5));
+    this.spawnDust(point, Math.round(2 + strength * 4));
+  }
+
   blocked() {
     this.tone(140, 120, 0.08, move.thumpVolume * 0.25);
   }

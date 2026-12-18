@@ -41,6 +41,8 @@ export class HandController {
   farTarget: THREE.Vector3 | null = null;
   /** 화면에 그릴 조준점 (손가락이 닿아 있을 때만) */
   cursor: { x: number; y: number } | null = null;
+  /** 던질 때 같이 날아갈 몸들 (인형 부위를 던지면 붙어 있는 인형 전체). game.ts에서 연결 */
+  throwGroup: (body: RAPIER.RigidBody) => RAPIER.RigidBody[] = () => [];
   /** 지금 화면에 닿아 있는 손가락 위치 — 손가락이 멈춰 있어도 매 프레임 손이 따라가게 */
   private finger: { x: number; y: number } | null = null;
 
@@ -300,7 +302,9 @@ export class HandController {
         const speed = Math.min(move.throwMaxSpeed, g.speed * move.throwPower);
         const pv = this.player.body.linvel();
         const vel = dir.multiplyScalar(speed).add(new THREE.Vector3(pv.x, pv.y, pv.z));
+        const thrown = hand.heldBody;
         if (hand.throwHeld(vel)) {
+          if (thrown) for (const b of this.throwGroup(thrown)) b.setLinvel({ x: vel.x, y: vel.y, z: vel.z }, true);
           this.fx.throwObj(Math.min(1, speed / move.throwMaxSpeed));
           this.dragDepth = null;
         }

@@ -43,7 +43,7 @@ const tmpV2 = new THREE.Vector3();
 
 export class Player {
   readonly body: RAPIER.RigidBody;
-  private collider: RAPIER.Collider;
+  readonly collider: RAPIER.Collider;
   /** 터치로 조작하는 물리 손 (2단계) */
   readonly hands: Record<Side, Hand>;
   /** 터치로 조작할 손 (Shift로 전환) */

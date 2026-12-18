@@ -71,6 +71,21 @@ const defs = {
   hangPullSpeed: { label: '매달려서 몸 끌어올리는 최대 속도 (m/s)', group: '손 (터치)', min: 0.5, max: 10, step: 0.25, def: 3.5 },
   playerMass: { label: '몸무게 (kg)', group: '손 (터치)', min: 5, max: 150, step: 1, def: 40 },
 
+  // ---- 인형 (3단계, 기획서 6장) ----
+  dummyMass: { label: '인형 전체 무게 (kg) — 리셋하면 적용', group: '인형', min: 5, max: 150, step: 1, def: 35 },
+  jointBreakHead: { label: '목 관절 분리 한계 (N)', group: '인형', min: 50, max: 3000, step: 25, def: 550 },
+  jointBreakArm: { label: '어깨 관절 분리 한계 (N)', group: '인형', min: 50, max: 3000, step: 25, def: 550 },
+  jointBreakLeg: { label: '엉덩이 관절 분리 한계 (N)', group: '인형', min: 50, max: 3000, step: 25, def: 600 },
+  jointBreakHoldMs: { label: '한계를 이 시간(ms) 넘게 버티면 분리', group: '인형', min: 0, max: 2000, step: 25, def: 250 },
+  jointBreakStretch: { label: '관절이 이만큼(m) 벌어지면 즉시 분리 (세게 휘두를 때)', group: '인형', min: 0.05, max: 1.5, step: 0.05, def: 0.35 },
+  hpHead: { label: '머리 내구도', group: '인형', min: 1, max: 500, step: 1, def: 60 },
+  hpTorso: { label: '몸통 내구도', group: '인형', min: 1, max: 500, step: 1, def: 120 },
+  hpLimb: { label: '팔·다리 내구도', group: '인형', min: 1, max: 500, step: 1, def: 80 },
+  impactMinSpeed: { label: '충격: 속도가 이만큼(m/s) 넘게 확 바뀌어야 피해 (넘어지는 정도는 무시)', group: '인형', min: 0, max: 30, step: 0.5, def: 7 },
+  impactDamage: { label: '충격 피해 (넘은 속도 1m/s 당 내구도)', group: '인형', min: 0, max: 40, step: 0.5, def: 7 },
+  squeezeDamage: { label: '쥐어짜기 피해 (최대 압력일 때 초당)', group: '인형', min: 0, max: 300, step: 5, def: 45 },
+  dummyGraceMs: { label: '리셋 직후 이 시간(ms) 동안은 충격 피해 없음 (쓰러지는 동안)', group: '인형', min: 0, max: 5000, step: 100, def: 1500 },
+
   // ---- 카메라 / 손맛 ----
   cameraDistance: { label: '카메라 거리 (m)', group: '카메라·손맛', min: 1.5, max: 8, step: 0.1, def: 3.4 },
   cameraHeight: { label: '카메라 높이 (m)', group: '카메라·손맛', min: 0, max: 3, step: 0.05, def: 1.1 },
