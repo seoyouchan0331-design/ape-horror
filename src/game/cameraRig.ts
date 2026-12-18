@@ -11,6 +11,8 @@ import { QUERY_NO_HANDS } from './physicsGroups';
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(65, 1, 0.05, 120);
   yaw = 0;
+  /** 1인칭 (기획서 1장: 기본 3인칭, 1인칭은 옵션). 눈 위치에서 바라봄 */
+  firstPerson = false;
   pitch = 0.28;
   private pivot = new THREE.Vector3();
   private first = true;
@@ -40,6 +42,21 @@ export class CameraRig {
       this.camera.updateProjectionMatrix();
     }
 
+    if (this.firstPerson) {
+      // 눈 위치(머리 높이, 살짝 앞)에서 시점 방향을 봄. pitch가 클수록 아래를 봄 (3인칭과 같은 손가락 방향)
+      const eye = target.clone().add(new THREE.Vector3(0, 0.5, 0)).addScaledVector(this.forward(), 0.12);
+      if (this.first) this.first = false;
+      this.pivot.copy(eye);
+      this.camera.position.copy(eye);
+      if (shake > 0) {
+        this.camera.position.x += (Math.random() - 0.5) * shake * 0.5;
+        this.camera.position.y += (Math.random() - 0.5) * shake * 0.5;
+      }
+      const f = this.forward();
+      const look = new THREE.Vector3(f.x * Math.cos(this.pitch), -Math.sin(this.pitch) + 0.15, f.z * Math.cos(this.pitch));
+      this.camera.lookAt(this.camera.position.clone().add(look));
+      return;
+    }
     const right = this.right();
     const desiredPivot = target.clone().add(new THREE.Vector3(0, 0.45, 0)).addScaledVector(right, move.cameraShoulder);
     if (this.first) {

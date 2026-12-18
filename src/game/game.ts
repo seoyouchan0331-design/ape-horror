@@ -54,13 +54,14 @@ export async function startGame(app: HTMLElement) {
     <div id="hud-help" class="hud">
       <b>Q/E</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 · <b>Q+E 꾹 → 떼기</b> 점프 · 벽 앞에서 <b>Q/E</b> 벽 타기<br/>
       <b>물건 근처를 누르고 끌기</b> 쥐고 옮기기 (떼도 계속 쥠) · <b>빠르게 끌다 떼기</b> 던지기 · <b>더블탭</b> 놓기 · 쥔 채 <b>꾹</b> 쥐어짜기 · <b style="color:#ff3b30">빨간 표시</b> = 팔이 안 닿음<br/>
-      손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키)<br/>
+      손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키) · <b>V</b> 또는 👁 버튼: 1인칭/3인칭<br/>
       무기: <b>R</b> 꺼내기/넣기 · <b>T</b> 종류 바꾸기 · <b>화면 아무 데나 누르고 움직이기</b> = 무기가 그만큼 움직임 (앞에 인형이 있으면 앞뒤 거리는 자동으로 맞춰짐) · <b>빠르게 휘두르면 강타 한방</b> · <b>더블탭</b> 꽂힌/물린 부위 빼기
     </div>
     <div id="buttons">
       <button id="btn-mic" hidden>🎤 마이크 끄기</button>
       <button id="btn-respawn">처음 위치로</button>
       <button id="btn-dummy">인형 리셋</button>
+      <button id="btn-view">👁 1인칭</button>
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
@@ -179,6 +180,18 @@ export async function startGame(app: HTMLElement) {
   // ---- 버튼 / 시작 화면 ----
   const tuning = createTuningPanel(app);
   $('btn-tune').onclick = () => tuning.toggle();
+  // 시점: 3인칭(기본) / 1인칭(옵션). 고른 것은 브라우저에 저장
+  const VIEW_KEY = 'ape-horror.view';
+  const setView = (fp: boolean) => {
+    rig.firstPerson = fp;
+    localStorage.setItem(VIEW_KEY, fp ? '1' : '3');
+    $('btn-view').textContent = fp ? '👁 3인칭' : '👁 1인칭';
+  };
+  setView(localStorage.getItem(VIEW_KEY) === '1');
+  $('btn-view').onclick = () => setView(!rig.firstPerson);
+  keyboard.onEvent((e) => {
+    if (e.down && e.action === 'toggleView') setView(!rig.firstPerson);
+  });
   // 내 시작 위치 (멀티에서는 사람마다 조금씩 다른 자리 → 겹쳐서 안 보이는 일 방지)
   const mySpawn = SPAWN.clone();
   $('btn-respawn').onclick = () => {
@@ -463,6 +476,10 @@ export async function startGame(app: HTMLElement) {
     // 카메라: 평소엔 내 몸, 잡혔으면 내 인형, 죽었으면 몬스터 (관전)
     const follow = round!.cameraTarget();
     rig.exclude = follow ? follow.body : player.body;
+    // 1인칭은 내 몸으로 다닐 때만 (잡혔거나 관전 중이면 잠깐 3인칭)
+    const fp = rig.firstPerson;
+    if (follow) rig.firstPerson = false;
+    player.hideBody = rig.firstPerson;
     if (follow?.facing !== undefined) {
       // 관전: 카메라가 몬스터가 보는 방향으로 천천히 돎 (카메라 yaw = 몸 방향 + 180°)
       let d = follow.facing + Math.PI - rig.yaw;
@@ -472,6 +489,7 @@ export async function startGame(app: HTMLElement) {
     const p = follow ? follow.pos : new THREE.Vector3().copy(player.body.translation());
     const lv = follow ? follow.body.linvel() : player.body.linvel();
     rig.update(dt, p, fx.shake, Math.hypot(lv.x, lv.z));
+    rig.firstPerson = fp;
     updateHud(now);
     renderer.render(scene, rig.camera);
   });

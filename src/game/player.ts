@@ -61,6 +61,8 @@ export class Player {
   active = true;
   /** 얼어 있음: Q/E로 못 움직임 (판 소개 중, 숨는 시간의 몬스터) */
   frozen = false;
+  /** 1인칭일 때 내 몸통·머리를 안 그림 (팔·손은 보임) */
+  hideBody = false;
   /** 몸통 모양 (손으로 쥘 때 강조 표시용) */
   bodyMesh!: THREE.Mesh;
   private looks: { mat: THREE.MeshStandardMaterial; color: number }[] = [];
@@ -567,6 +569,7 @@ export class Player {
     if (!this.active) return;
     const p = this.body.translation();
     this.root.position.set(p.x, p.y, p.z);
+    for (const c of this.root.children) c.visible = !this.hideBody;
     this.root.rotation.set(0, this.facing, 0);
     // 비틀거림: 몸이 좌우로 휘청
     const stag = Math.max(0, this.staggerUntil - now) / Math.max(1, move.staggerMs);

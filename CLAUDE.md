@@ -5,5 +5,5 @@
 - 진행 상황과 다음 할 일은 `GAME_SPEC.md` 12장 끝의 메모("순서 변경", "6단계 진행 메모")에 있음. 지금은 **6단계: 혼자 AI 상대로 하는 술래 모드** — 1차 완성(`src/game/round.ts`), 사용자 테스트·튜닝 중.
 - 기술: TypeScript + Vite + Three.js + Rapier(`@dimforge/rapier3d-compat`). `npm run dev`, 타입 검사 `npx tsc --noEmit`, 빌드 `npm run build`.
 - 조작: Q/E 팔로 밀기(바라보는 방향으로 달림), 터치/마우스로 손, R 무기, T 무기 종류. 무기는 손가락 직접 조종, 세게 휘두르면 한방.
-- 모든 것은 무료로 (사용자 결정): 멀티는 서버 없는 P2P(`trystero`, `src/net/multiplayer.ts`, 보류 중), 호스팅은 무료 정적 호스팅(GitHub Pages 예정).
+- 모든 것은 무료로 (사용자 결정): 멀티는 서버 없는 P2P(`trystero`, `src/net/multiplayer.ts`, 보류 중), 호스팅은 GitHub Pages (https://seoyouchan0331-design.github.io/ape-horror/, `main`에 올라가면 자동 배포 — 사용자 결정: 수정할 때마다 `main`에도 올림).
 - 커밋 메시지는 한국어로 "N단계: …" 형식.
