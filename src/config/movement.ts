@@ -52,6 +52,25 @@ const defs = {
   ledgeBoostForward: { label: '벽 끝 넘어갈 때 앞으로 (m/s)', group: '벽 타기', min: 0, max: 10, step: 0.1, def: 2.5 },
   wallJumpAway: { label: '벽 점프: 벽에서 밀려나는 속도 (m/s)', group: '벽 타기', min: 0, max: 12, step: 0.25, def: 4.5 },
 
+  // ---- 손 (터치 조작, 2단계) ----
+  armReach: { label: '터치로 손을 뻗을 수 있는 거리 (m)', group: '손 (터치)', min: 0.6, max: 4, step: 0.05, def: 2 },
+  grabAssistPx: { label: '조준 보조: 조준점에서 이 거리(px) 안의 물건을 쥠', group: '손 (터치)', min: 0, max: 250, step: 5, def: 100 },
+  grabAssistMoveBoost: { label: '조준 보조: 최고 속도로 달릴 때 반경 추가 배율 (1 = 2배)', group: '손 (터치)', min: 0, max: 3, step: 0.1, def: 1 },
+  autoHandMs: { label: '손 자동 선택: Q/E 누른 뒤 이 시간(ms) 안에 터치하면 반대 손이 쥠', group: '손 (터치)', min: 0, max: 3000, step: 50, def: 900 },
+  handStiffness: { label: '손이 목표를 따라가는 빠르기', group: '손 (터치)', min: 3, max: 60, step: 0.5, def: 26 },
+  handMaxForce: { label: '손 최대 힘 (N) — 무거운 물건은 처짐', group: '손 (터치)', min: 50, max: 3000, step: 25, def: 900 },
+  handMaxSpeed: { label: '손 최대 속도 (m/s)', group: '손 (터치)', min: 1, max: 30, step: 0.5, def: 15 },
+  handMass: { label: '손 무게 (kg)', group: '손 (터치)', min: 0.5, max: 10, step: 0.1, def: 2 },
+  grabSnapDist: { label: '쥘 때 손이 이 거리 안에 오면 잡힘 (m)', group: '손 (터치)', min: 0.05, max: 0.6, step: 0.01, def: 0.22 },
+  grabTimeoutMs: { label: '쥐러 가다가 포기하는 시간 (ms)', group: '손 (터치)', min: 200, max: 3000, step: 50, def: 1200 },
+  throwPower: { label: '던지기 세기 (스와이프 속도 → m/s)', group: '손 (터치)', min: 0, max: 30, step: 0.5, def: 8 },
+  throwMaxSpeed: { label: '던지기 최대 속도 (m/s)', group: '손 (터치)', min: 2, max: 50, step: 1, def: 24 },
+  squeezeTimeMs: { label: '쥐어짜기 압력이 최대가 되는 시간 (ms)', group: '손 (터치)', min: 200, max: 5000, step: 100, def: 1500 },
+  holdPushScale: { label: '한 손에 물건 들고 밀 때 추진력 배율', group: '손 (터치)', min: 0, max: 1, step: 0.05, def: 0.6 },
+  hangPullForce: { label: '매달려서 몸 끌어올리는 힘 (N)', group: '손 (터치)', min: 0, max: 4000, step: 50, def: 1300 },
+  hangPullSpeed: { label: '매달려서 몸 끌어올리는 최대 속도 (m/s)', group: '손 (터치)', min: 0.5, max: 10, step: 0.25, def: 3.5 },
+  playerMass: { label: '몸무게 (kg)', group: '손 (터치)', min: 5, max: 150, step: 1, def: 40 },
+
   // ---- 카메라 / 손맛 ----
   cameraDistance: { label: '카메라 거리 (m)', group: '카메라·손맛', min: 1.5, max: 8, step: 0.1, def: 3.4 },
   cameraHeight: { label: '카메라 높이 (m)', group: '카메라·손맛', min: 0, max: 3, step: 0.05, def: 1.1 },

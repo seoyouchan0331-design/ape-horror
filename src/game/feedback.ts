@@ -105,6 +105,23 @@ export class Feedback implements PlayerFeedback {
     this.noiseHit(500 + power * 1500, 0.25, move.thumpVolume * 0.4, 'bandpass');
   }
 
+  blocked() {
+    this.tone(140, 120, 0.08, move.thumpVolume * 0.25);
+  }
+
+  grab() {
+    this.tone(260, 180, 0.06, move.thumpVolume * 0.35);
+    this.noiseHit(1200, 0.04, move.thumpVolume * 0.2);
+  }
+
+  release() {
+    this.noiseHit(2200, 0.04, move.thumpVolume * 0.12, 'bandpass');
+  }
+
+  throwObj(power: number) {
+    this.noiseHit(600 + power * 1600, 0.2, move.thumpVolume * 0.35, 'bandpass');
+  }
+
   whiff() {
     this.noiseHit(1800, 0.08, move.thumpVolume * 0.15, 'bandpass');
   }

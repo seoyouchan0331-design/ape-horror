@@ -1,6 +1,8 @@
 import { touchConfig } from '../config/input';
 
 export type Gesture =
+  /** 한 손가락이 화면에 닿는 순간 (누르고 끌기 쥐기용) */
+  | { type: 'press'; x: number; y: number }
   | { type: 'tap'; x: number; y: number }
   | { type: 'doubleTap'; x: number; y: number }
   | { type: 'longPressStart'; x: number; y: number }
@@ -35,6 +37,8 @@ export class TouchInput {
   private lastTap: { x: number; y: number; t: number } | null = null;
   private twoFingerMid: { x: number; y: number } | null = null;
   private longPressTimer: number | null = null;
+  /** 마지막으로 닿은 포인터 종류: 'touch' | 'mouse' | 'pen' */
+  lastPointerType = 'touch';
 
   constructor(private el: HTMLElement) {
     el.addEventListener('pointerdown', this.onDown);
@@ -69,7 +73,13 @@ export class TouchInput {
 
   private onDown = (e: PointerEvent) => {
     e.preventDefault();
-    this.el.setPointerCapture?.(e.pointerId);
+    // 마우스는 왼쪽 버튼만 손가락으로 취급 (오른쪽 버튼은 PC용 시점 회전)
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try {
+      this.el.setPointerCapture?.(e.pointerId);
+    } catch {
+      // 일부 환경(합성 이벤트 등)에서는 캡처가 실패할 수 있음 — 무시해도 동작에는 지장 없음
+    }
     const now = performance.now();
     const p: ActivePointer = {
       id: e.pointerId,
@@ -90,6 +100,8 @@ export class TouchInput {
       this.clearLongPress();
       this.twoFingerMid = this.midpoint();
     } else if (this.pointers.size === 1) {
+      this.lastPointerType = e.pointerType;
+      this.emit({ type: 'press', x: p.x, y: p.y });
       this.longPressTimer = window.setTimeout(() => {
         if (!p.moved && this.pointers.size === 1 && this.pointers.has(p.id)) {
           p.longPressed = true;

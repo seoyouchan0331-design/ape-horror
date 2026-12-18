@@ -6,6 +6,12 @@ export const GRID = 4;
 
 export const SPAWN = new THREE.Vector3(0, 1.2, 10);
 
+/** 쥘 수 있는 봉·난간 (선분). 가늘어서 조준이 어려우니 조준 보조가 이 선분에 달라붙음 */
+export interface Handhold {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+}
+
 const COLORS = {
   floor: 0x1c3536,
   wall: 0x2b4c4c,
@@ -21,7 +27,8 @@ const COLORS = {
  * - 3m 틈: 멀리 점프
  * - 경사로
  */
-export function buildLevel(scene: THREE.Scene, world: RAPIER.World) {
+export function buildLevel(scene: THREE.Scene, world: RAPIER.World): Handhold[] {
+  const handholds: Handhold[] = [];
   const box = (
     x: number,
     y: number,
@@ -81,6 +88,12 @@ export function buildLevel(scene: THREE.Scene, world: RAPIER.World) {
   const a = THREE.MathUtils.degToRad(15);
   box(8, Math.sin(a) * 4 - 0.1, 14, 3, 0.3, 8, COLORS.wall, a);
 
+  // 매달리기용 철봉 (2단계): 기둥 2개 + 높이 2.6m 가로 봉
+  box(-9, 1.3, 10, 0.2, 2.6, 0.2, COLORS.wall);
+  box(-5, 1.3, 10, 0.2, 2.6, 0.2, COLORS.wall);
+  box(-7, 2.6, 10, 4, 0.12, 0.12, COLORS.lamp);
+  handholds.push({ a: new THREE.Vector3(-9, 2.6, 10), b: new THREE.Vector3(-5, 2.6, 10) });
+
   // 비상등 (노란 불빛) — iPad 성능 고려해 조명은 적게, 그림자 없음
   scene.add(new THREE.HemisphereLight(0x6fb3aa, 0x0d1c1c, 1.1));
   const sun = new THREE.DirectionalLight(0xbfe0dc, 0.7);
@@ -103,4 +116,5 @@ export function buildLevel(scene: THREE.Scene, world: RAPIER.World) {
 
   scene.background = new THREE.Color(0x0b1a1c);
   scene.fog = new THREE.Fog(0x0b1a1c, 18, 45);
+  return handholds;
 }

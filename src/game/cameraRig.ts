@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
+import { QUERY_NO_HANDS } from './physicsGroups';
 
 /**
  * 3인칭 어깨 뒤 카메라 (기획서 1장).
@@ -61,7 +62,7 @@ export class CameraRig {
       { x: this.pivot.x, y: this.pivot.y, z: this.pivot.z },
       { x: off.x, y: off.y, z: off.z },
     );
-    const hit = this.world.castRay(ray, dist, true, undefined, undefined, undefined, this.exclude);
+    const hit = this.world.castRay(ray, dist, true, undefined, QUERY_NO_HANDS, undefined, this.exclude);
     if (hit) dist = Math.max(0.3, hit.timeOfImpact - 0.2);
 
     this.camera.position.copy(this.pivot).addScaledVector(off, dist);

@@ -53,6 +53,47 @@ html, body {
 }
 #charge div { height: 100%; width: 0; background: linear-gradient(90deg, #b5562a, #f2c94c); }
 
+#squeeze {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 95px;
+  width: 200px;
+  height: 10px;
+  margin-left: -100px;
+  border: 1px solid #ff7a5c;
+  border-radius: 5px;
+  overflow: hidden;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.5);
+}
+#squeeze div { height: 100%; width: 0; background: #ff7a5c; }
+#squeeze[hidden], #charge[hidden], #aim-cursor[hidden] { display: none; }
+
+/* 손 조준점: 손가락보다 위에 표시 */
+#aim-cursor {
+  position: absolute;
+  z-index: 4;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 2px solid #f2c94c;
+  border-radius: 50%;
+  box-shadow: 0 0 10px rgba(242, 201, 76, 0.8);
+  pointer-events: none;
+}
+#aim-cursor::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #f2c94c;
+}
+
 #buttons {
   position: absolute;
   z-index: 5;
@@ -120,3 +161,10 @@ html, body {
 #start-overlay h1 { margin: 0; color: #f2c94c; font-size: 28px; }
 #start-overlay p { margin: 0; color: #9fc6c0; max-width: 560px; padding: 0 20px; line-height: 1.6; }
 #start-overlay .tap { font-size: 22px; color: #fff; padding: 14px 28px; border: 2px solid #b5562a; border-radius: 12px; }
+
+/* 쥘 대상이 팔 길이 밖: 조준점이 빨간색 */
+#aim-cursor.far {
+  border-color: #ff3b30;
+  box-shadow: 0 0 10px rgba(255, 59, 48, 0.85);
+}
+#aim-cursor.far::after { background: #ff3b30; }

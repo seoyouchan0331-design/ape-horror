@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
+import { Hand } from './hand';
+import { PLAYER_GROUPS, QUERY_NO_HANDS } from './physicsGroups';
 
 /** 몸 충돌체 (캡슐): 반지름, 원통 절반 높이 → 전체 키 약 1.2m */
 export const RADIUS = 0.35;
@@ -20,6 +22,8 @@ export interface PlayerFeedback {
   stagger(): void;
   jump(power: number): void;
   whiff(): void;
+  /** 쥔 손으로 밀려고 할 때 (막힘) */
+  blocked(): void;
 }
 
 interface Arm {
@@ -39,6 +43,14 @@ const tmpV2 = new THREE.Vector3();
 
 export class Player {
   readonly body: RAPIER.RigidBody;
+  private collider: RAPIER.Collider;
+  /** 터치로 조작하는 물리 손 (2단계) */
+  readonly hands: Record<Side, Hand>;
+  /** 터치로 조작할 손 (Shift로 전환) */
+  activeSide: Side = 'right';
+  /** 마지막으로 Q/E를 누른 팔과 시각 — 터치할 때 "방금 안 민 손"을 고르는 데 씀 */
+  lastPressSide: Side | null = null;
+  lastPressTime = -1e9;
   readonly root = new THREE.Group();
   private arms: Record<Side, Arm>;
 
@@ -76,13 +88,15 @@ export class Player {
         .lockRotations()
         .setCcdEnabled(true),
     );
-    world.createCollider(
+    this.collider = world.createCollider(
       RAPIER.ColliderDesc.capsule(HALF, RADIUS)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-        .setDensity(1),
+        .setMass(move.playerMass)
+        .setCollisionGroups(PLAYER_GROUPS),
       this.body,
     );
+    this.hands = { left: new Hand(world, this.body), right: new Hand(world, this.body) };
 
     this.buildMesh();
     scene.add(this.root);
@@ -157,6 +171,21 @@ export class Player {
     arm.held = true;
     if (other.held) this.chargeStart = now; // 두 손 같이 누름 → 점프 모으기 시작
 
+    this.lastPressSide = side;
+    this.lastPressTime = now;
+
+    // 터치로 조작 중인 손 (기획서 3.3, 3.6):
+    // 쥐고 있거나, 쥐러 가는 중이거나, 손가락이 닿아 있으면 그 손 키는 무시 → 반대 키만으로 계속 달림
+    // 손가락을 뗐고 빈손이면 이동용 손으로 돌아옴
+    const hand = this.hands[side];
+    if (hand.mode === 'touch') {
+      if (hand.hold !== 'none' || hand.isPending || hand.dragging) {
+        if (hand.hold !== 'none') this.fx.blocked();
+        return;
+      }
+      hand.exitTouch();
+    }
+
     const pos = this.body.translation();
     const dir = this.pushDir(new THREE.Vector3());
 
@@ -166,7 +195,7 @@ export class Player {
     const wall = this.rayHit(tmpV.set(pos.x, pos.y + 0.15, pos.z), wallDir, RADIUS + move.wallReach);
     if (wall && Math.abs(wall.normal.y) < 0.5) {
       this.plant(arm, 'wall', wall.point, wall.normal);
-      const scale = this.rhythm(side, now);
+      const scale = this.rhythm(side, now) * this.holdScale(side);
       this.wallPush(wall.point, wall.normal, dir, scale);
       this.fx.plant(wall.point, 'wall', scale);
       return;
@@ -178,7 +207,7 @@ export class Player {
       const ground = this.rayHit(reach, tmpV2.set(0, -1, 0), 1.2);
       const point = ground ? ground.point : new THREE.Vector3(pos.x, pos.y - HALF - RADIUS, pos.z);
       this.plant(arm, 'ground', point, ground ? ground.normal : UP.clone());
-      const scale = this.rhythm(side, now);
+      const scale = this.rhythm(side, now) * this.holdScale(side);
       this.groundPush(dir, scale);
       this.fx.plant(point, 'ground', scale);
       return;
@@ -186,6 +215,12 @@ export class Player {
 
     // 3) 공중: 허공을 휘저음
     this.fx.whiff();
+  }
+
+  /** 다른 손에 물건을 들고 있으면 느려짐 (기획서 3.3) */
+  private holdScale(side: Side) {
+    const other = this.hands[side === 'left' ? 'right' : 'left'];
+    return other.hold === 'object' ? move.holdPushScale : 1;
   }
 
   /** Q / E 뗌 */
@@ -363,7 +398,7 @@ export class Player {
 
   private rayHit(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number) {
     const ray = new RAPIER.Ray({ x: origin.x, y: origin.y, z: origin.z }, { x: dir.x, y: dir.y, z: dir.z });
-    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, undefined, undefined, this.body);
+    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, QUERY_NO_HANDS, undefined, this.body);
     if (!hit) return null;
     const p = ray.pointAt(hit.timeOfImpact);
     return {
@@ -376,7 +411,7 @@ export class Player {
 
   fixedUpdate(dt: number, now: number) {
     const pos = this.body.translation();
-    const v = this.body.linvel();
+    let v = this.body.linvel();
 
     // 바닥 판정: 작은 구를 아래로 쓸어 봄 (모서리에서도 잘 잡히게)
     const hit = this.world.castShape(
@@ -388,11 +423,15 @@ export class Player {
       HALF + RADIUS * 0.2 + 0.12,
       false,
       undefined,
-      undefined,
+      QUERY_NO_HANDS,
       undefined,
       this.body,
     );
     this.grounded = !!hit && hit.normal1.y > 0.5 && v.y < 3;
+
+    if (Math.abs(this.collider.mass() - move.playerMass) > 1e-3) this.collider.setMass(move.playerMass);
+    for (const h of Object.values(this.hands)) h.fixedUpdate(dt, now);
+    v = this.body.linvel(); // 손(철봉 매달리기)이 방금 준 힘을 지우지 않게 다시 읽음
 
     // 손이 너무 멀어지면 자동으로 떨어짐
     for (const arm of Object.values(this.arms)) {
@@ -454,13 +493,22 @@ export class Player {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     for (const a of Object.values(this.arms)) a.planted = false;
+    for (const h of Object.values(this.hands)) h.exitTouch();
     this.combo = 0;
   }
 
   // ------------------------------------------------------------------ 화면
 
-  private shoulderWorld(side: Side, out: THREE.Vector3) {
-    return this.root.localToWorld(out.set(side === 'left' ? 0.3 : -0.3, 0.22, 0.05));
+  /** 지금 화면에 보이는 손 위치 */
+  visualHand(side: Side) {
+    return this.arms[side].hand.clone();
+  }
+
+  shoulderWorld(side: Side, out: THREE.Vector3) {
+    // 화면용 모델(root)이 아니라 물리 몸 기준으로 계산: 그려지기 전에도 정확함
+    const p = this.body.translation();
+    out.set(side === 'left' ? 0.3 : -0.3, 0.22, 0.05).applyAxisAngle(UP, this.facing);
+    return out.set(out.x + p.x, out.y + p.y, out.z + p.z);
   }
 
   render(dt: number, now: number) {
@@ -489,8 +537,14 @@ export class Player {
         // 평소: 주먹으로 바닥 짚고 선 자세
         this.root.localToWorld(target.set(sx * 0.45, -HALF - RADIUS + 0.06, 0.3));
       }
-      if (arm.planted) arm.hand.copy(target);
+      const hand = this.hands[arm.side];
+      if (hand.mode === 'touch') arm.hand.copy(hand.position); // 터치 손: 물리 손 위치 그대로
+      else if (arm.planted) arm.hand.copy(target);
       else arm.hand.lerp(target, 1 - Math.exp(-16 * dt));
+
+      // 터치로 조작 중인 손은 노랗게, 무언가 쥐고 있으면 주황으로 빛남
+      const mat = arm.handMesh.material as THREE.MeshStandardMaterial;
+      mat.emissive.setHex(hand.hold !== 'none' ? 0x8a3000 : arm.side === this.activeSide ? 0x5a4600 : 0x000000);
 
       const shoulder = this.shoulderWorld(arm.side, new THREE.Vector3());
       const d = tmpV.copy(arm.hand).sub(shoulder);

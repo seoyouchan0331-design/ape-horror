@@ -130,6 +130,7 @@ function checkCombo(source: string) {
 }
 
 const gestureNames: Record<Gesture['type'], string> = {
+  press: '누름',
   tap: '탭 (쥐기)',
   doubleTap: '더블탭 (놓기)',
   longPressStart: '길게 누르기 시작',

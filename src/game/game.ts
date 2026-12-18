@@ -9,10 +9,12 @@ import { Player } from './player';
 import { Feedback } from './feedback';
 import { CameraRig } from './cameraRig';
 import { createTuningPanel } from './tuningPanel';
+import { buildProps, syncProps } from './props';
+import { HandController } from './handController';
 
 const FIXED_DT = 1 / 60;
 
-/** 1단계: 오프라인 1인 이동 프로토타입 */
+/** 1~2단계: 오프라인 1인 이동 + 손 조작 프로토타입 */
 export async function startGame(app: HTMLElement) {
   app.innerHTML = `
     <div id="view"></div>
@@ -24,21 +26,24 @@ export async function startGame(app: HTMLElement) {
         <div class="combo" id="st-combo"></div>
         <span id="stagger"></span>
       </div>
+      조작 손: <b id="st-hand">오른손</b> · <b id="st-hold">비어 있음</b>
     </div>
     <div id="charge" hidden><div></div></div>
+    <div id="squeeze" hidden><div></div></div>
+    <div id="aim-cursor" hidden></div>
     <div id="hud-help" class="hud">
-      <b>Q/E</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 (많이 누를수록 빨라짐)<br/>
-      <b>Q+E 꾹 → 떼기</b> 점프 (오래 누를수록 멀리) · 벽 앞에서 <b>Q/E 번갈아</b> 벽 타기<br/>
-      시점: <b>화면 드래그</b> (PC: 마우스 드래그 또는 화살표 키)
+      <b>Q/E</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 · <b>Q+E 꾹 → 떼기</b> 점프 · 벽 앞에서 <b>Q/E</b> 벽 타기<br/>
+      <b>물건 근처를 누르고 끌기</b> 쥐고 옮기기 (떼도 계속 쥠) · <b>빠르게 끌다 떼기</b> 던지기 · <b>더블탭</b> 놓기 · 쥔 채 <b>꾹</b> 쥐어짜기 · <b style="color:#ff3b30">빨간 표시</b> = 팔이 안 닿음<br/>
+      손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키)
     </div>
     <div id="buttons">
       <button id="btn-respawn">처음 위치로</button>
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
-      <h1>1단계 · 이동 테스트</h1>
-      <p>팔로 바닥을 밀어서 달리고, 뛰고, 벽을 오릅니다.<br/>
-      Q와 E를 누를 때마다 시점 방향으로 밀고 나갑니다. 많이 누를수록 빨라집니다.</p>
+      <h1>2단계 · 손 조작 테스트</h1>
+      <p>Q/E로 달리고, 물건 근처를 누르고 끌어서 쥐고, 빠르게 끌다 놓아서 던져 보세요.<br/>
+      앞에 상자·공·판자가 있고, 왼쪽에는 매달릴 수 있는 노란 철봉이 있습니다.</p>
       <div class="tap" id="start-tap">불러오는 중…</div>
     </div>
   `;
@@ -53,7 +58,8 @@ export async function startGame(app: HTMLElement) {
   const scene = new THREE.Scene();
   const world = new RAPIER.World({ x: 0, y: -move.gravity, z: 0 });
   world.timestep = FIXED_DT;
-  buildLevel(scene, world);
+  const handholds = buildLevel(scene, world);
+  const props = buildProps(scene, world);
 
   const fx = new Feedback(scene);
   const player = new Player(world, scene, SPAWN, fx);
@@ -73,21 +79,29 @@ export async function startGame(app: HTMLElement) {
   const touch = new TouchInput($('touch-layer'));
   const keyQueue: KeyEventInfo[] = [];
   keyboard.onEvent((e) => keyQueue.push(e));
-  // 시점 회전: 1단계에서는 한 손가락·두 손가락 드래그, 마우스 드래그 모두 시점을 돌림.
-  // (2단계에서 한 손가락 드래그는 "손 뻗기"로 바뀌고, 시점은 두 손가락 드래그가 됨 — 기획서 3.2)
-  let lastDrag: { x: number; y: number } | null = null;
+  // 손 조작: 한 손가락 = 손, 두 손가락 = 시점 (기획서 3.2)
+  const hands = new HandController(world, rig.camera, player, props, handholds, fx, touch, scene);
   touch.onGesture((g) => {
-    if (g.type === 'twoFingerDrag') {
-      rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);
-    } else if (g.type === 'dragStart') {
-      lastDrag = { x: g.x, y: g.y };
-    } else if (g.type === 'drag') {
-      // 꾹 누른 뒤 움직이는 경우도 시점이 돌도록 lastDrag가 없으면 여기서 시작
-      if (lastDrag) rig.rotate(-(g.x - lastDrag.x) * move.cameraTouchSpeed, (g.y - lastDrag.y) * move.cameraTouchSpeed);
-      lastDrag = { x: g.x, y: g.y };
-    } else if (g.type === 'dragEnd' || g.type === 'longPressEnd') {
-      lastDrag = null;
-    }
+    if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);
+    hands.onGesture(g);
+  });
+  keyboard.onEvent((e) => {
+    if (e.down && e.action === 'switchHand') hands.switchHand();
+  });
+
+  // PC 디버그: 마우스 오른쪽 버튼 드래그로 시점 회전
+  let rightDrag: { x: number; y: number } | null = null;
+  const layer = $('touch-layer');
+  layer.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button === 2) rightDrag = { x: e.clientX, y: e.clientY };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!rightDrag) return;
+    rig.rotate(-(e.clientX - rightDrag.x) * move.cameraTouchSpeed, (e.clientY - rightDrag.y) * move.cameraTouchSpeed);
+    rightDrag = { x: e.clientX, y: e.clientY };
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 2) rightDrag = null;
   });
 
   // ---- 버튼 / 시작 화면 ----
@@ -128,7 +142,32 @@ export async function startGame(app: HTMLElement) {
     const c = player.chargeProgress(now);
     chargeEl.hidden = c < 0;
     if (c >= 0) chargeBar.style.width = `${c * 100}%`;
+
+    // 손 상태
+    const h = hands.active;
+    $('st-hand').textContent = player.activeSide === 'right' ? '오른손' : '왼손';
+    $('st-hold').textContent =
+      h.hold === 'object' ? '물건 쥠' : h.hold === 'static' ? '매달림/벽 쥠' : h.isPending ? '쥐러 가는 중…' : h.mode === 'touch' ? '뻗는 중' : '비어 있음';
+
+    // 조준점 (손가락보다 위)
+    const cur = hands.cursor;
+    aimEl.hidden = !cur;
+    if (cur) {
+      aimEl.style.left = `${cur.x}px`;
+      aimEl.style.top = `${cur.y}px`;
+      aimEl.classList.toggle('far', !!hands.farTarget); // 팔이 안 닿음 → 빨간색
+    }
+    // 쥐어짜기 게이지
+    const sq = Math.max(player.hands.left.squeeze, player.hands.right.squeeze);
+    squeezeEl.hidden = sq <= 0;
+    squeezeBar.style.width = `${sq * 100}%`;
   }
+  const aimEl = $('aim-cursor');
+  const squeezeEl = $('squeeze');
+  const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
+
+  // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, THREE } });
 
   // ---- 게임 루프 (물리는 1/60초 고정 간격) ----
   const moveDir = new THREE.Vector3();
@@ -166,6 +205,8 @@ export async function startGame(app: HTMLElement) {
     if (player.body.translation().y < -10) player.respawn(SPAWN);
 
     fx.update(dt);
+    syncProps(props);
+    hands.update();
     player.render(dt, now);
     const p = player.body.translation();
     const lv = player.body.linvel();
