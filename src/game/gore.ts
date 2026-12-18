@@ -3,6 +3,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Part, PartName, Ragdoll } from './ragdoll';
 import type { Feedback } from './feedback';
+import type { WeaponKind } from './weapons';
+
+/** 무기별 상처: 식칼=길게 베임·깨끗한 절단, 창=구멍(관통), 망치=멍·함몰·뼈 튀어나옴·강타면 산산조각, 집게=찢김·살점 뜯김 */
+type WoundStyle = 'gash' | 'slash' | 'puncture' | 'bruise' | 'tear';
+const STYLE: Record<WeaponKind, WoundStyle> = { cleaver: 'slash', spear: 'puncture', hammer: 'bruise', claw: 'tear' };
 
 /**
  * 잔혹 효과 (7단계, 사용자 결정: 귀여운 유인원 + 사실적인 피·장기 = 대비로 소름).
@@ -51,6 +56,9 @@ const MAT = {
   tooth: wet(0xefe6cf, 0.35),
   fur: wet(0x5e3a2e, 0.9),
   cavity: wet(0x2a0204, 0.2),
+  bruise: new THREE.MeshLambertMaterial({ color: 0x3b1a3e }),
+  bruiseDeep: new THREE.MeshLambertMaterial({ color: 0x4a0a1a }),
+  tendon: wet(0xe6d2c0, 0.35),
 };
 // 바닥 피는 화면을 넓게 덮어서 가벼운 재질로 (겹쳐 그리는 비용이 큼)
 const decalMat = new THREE.MeshLambertMaterial({
@@ -236,6 +244,8 @@ export class Gore {
   private pools: Pool[] = [];
   private ropes: Rope[] = [];
   private damageAcc = new WeakMap<Part, number>();
+  /** 지금 다치게 하는 무기 (weapons.ts·round.ts가 잠깐 정해 둠). null = 손·충돌·뜯기 */
+  private weapon: WeaponKind | null = null;
   private woundCount = new WeakMap<Part, number>();
   private screenEl: HTMLDivElement;
   private screenAmt = 0;
@@ -320,7 +330,7 @@ export class Gore {
   }
 
   /** 한 단계 이동. 'ground' | 'wall' | null */
-  private stepBallistic(b: Ballistic, dt: number, drag = 0) {
+  private stepBallistic(b: Ballistic, dt: number, drag = 0, lift = 0.005) {
     b.vel.y -= 13 * dt;
     if (drag) b.vel.multiplyScalar(Math.exp(-drag * dt));
     b.pos.addScaledVector(b.vel, dt);
@@ -330,7 +340,7 @@ export class Gore {
       b.ground = this.groundBelow(b.pos);
       b.groundAt.set(b.pos.x, b.pos.z);
     }
-    if (b.pos.y <= b.ground + 0.005) return 'ground';
+    if (b.pos.y <= b.ground + lift) return 'ground';
     if (b.pos.y < -60) return 'ground';
     return null;
   }
@@ -388,7 +398,7 @@ export class Gore {
 
   // ---------------------------------------------------------------- 살점·장기
   gib(kind: GibKind, at: THREE.Vector3, vel: THREE.Vector3, bleed = 1) {
-    if (this.gibs.length >= 80) {
+    if (this.gibs.length >= 140) {
       const old = this.gibs.shift()!;
       this.scene.remove(old.mesh);
     }
@@ -482,7 +492,129 @@ export class Gore {
     return g;
   }
 
-  private addWound(p: Part, worldPoint: THREE.Vector3 | null, strength: number) {
+  /** 식칼: 길고 가는 베인 자국 (깨끗한 가장자리) */
+  private slash(len: number, deep: boolean) {
+    const g = this.tag(new THREE.Group());
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.012, len * 0.11), MAT.flesh);
+    lip.position.y = 0.003;
+    g.add(lip);
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(len * 0.94, 0.016, len * 0.045), MAT.cavity);
+    inner.position.y = 0.005;
+    g.add(inner);
+    for (const sd of [-1, 1]) {
+      const fat = new THREE.Mesh(new THREE.BoxGeometry(len * 0.96, 0.006, 0.004), MAT.fat);
+      fat.position.set(0, 0.009, sd * len * 0.04);
+      g.add(fat);
+    }
+    if (deep) {
+      const bone = new THREE.Mesh(new THREE.BoxGeometry(len * 0.6, 0.01, 0.008), MAT.bone);
+      bone.position.y = 0.011;
+      g.add(bone);
+    }
+    for (let i = 0; i < 3; i++) {
+      // 상처에서 흘러내린 피 줄기
+      const drip = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.003, len * rnd(0.3, 0.9)), MAT.fleshDark);
+      drip.position.set(rnd(-0.4, 0.4) * len, 0.002, len * rnd(0.2, 0.5));
+      g.add(drip);
+    }
+    return g;
+  }
+
+  /** 창: 둥근 구멍 + 부어오른 살 테두리 + 흘러내리는 피 */
+  private puncture(r: number) {
+    const g = this.tag(new THREE.Group());
+    const smear = new THREE.Mesh(GEO_SMEAR, MAT.fleshDark);
+    smear.scale.set(r * 1.6, r * 1.6, 1);
+    smear.rotation.x = -Math.PI / 2;
+    smear.position.y = 0.002;
+    g.add(smear);
+    const rim = new THREE.Mesh(lumpy(new THREE.TorusGeometry(r, r * 0.35, 5, 10), 0.25, 50), MAT.flesh);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.006;
+    g.add(rim);
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(r * 0.85, 10), MAT.cavity);
+    hole.rotation.x = -Math.PI / 2;
+    hole.position.y = 0.008;
+    g.add(hole);
+    const drip = new THREE.Mesh(new THREE.BoxGeometry(r * 0.5, 0.004, r * rnd(3, 6)), MAT.fleshDark);
+    drip.position.set(0, 0.003, r * 2.5);
+    g.add(drip);
+    return g;
+  }
+
+  /** 망치: 검붉은 멍·함몰, 세면 살이 터지고 부러진 뼈가 튀어나옴 */
+  private bruise(size: number, crack: boolean) {
+    const g = this.tag(new THREE.Group());
+    const outer = new THREE.Mesh(GEO_SMEAR, MAT.bruise);
+    outer.scale.set(size, size * rnd(0.7, 1), 1);
+    outer.rotation.x = -Math.PI / 2;
+    outer.position.y = 0.002;
+    g.add(outer);
+    const inner = new THREE.Mesh(GEO_POOL, MAT.bruiseDeep);
+    inner.scale.set(size * 0.5, size * 0.5, 1);
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.y = 0.003;
+    g.add(inner);
+    if (crack) {
+      const split = this.gash(size * 1.1, false);
+      split.userData.gore = false;
+      split.position.y = 0.001;
+      g.add(split);
+      for (let i = 0; i < 3; i++) {
+        const shard = new THREE.Mesh(GEO.bone, MAT.bone);
+        shard.scale.setScalar(rnd(0.7, 1.4));
+        shard.position.set(rnd(-0.3, 0.3) * size, 0.035, rnd(-0.3, 0.3) * size);
+        shard.rotation.set(rnd(-0.7, 0.7), rnd(0, 6), rnd(-0.7, 0.7));
+        g.add(shard);
+      }
+    }
+    return g;
+  }
+
+  /** 집게: 나란히 긁힌 깊은 자국 3줄 + 뜯겨서 덜렁이는 살가죽 + 드러난 근육 */
+  private tear(len: number, deep: boolean) {
+    const g = this.tag(new THREE.Group());
+    const meat = new THREE.Mesh(lumpy(new THREE.BoxGeometry(len * 0.9, 0.014, len * 0.7, 3, 1, 3), 0.3, 40), MAT.muscle);
+    meat.position.y = 0.004;
+    g.add(meat);
+    for (let i = -1; i <= 1; i++) {
+      const groove = new THREE.Mesh(new THREE.BoxGeometry(len * rnd(0.8, 1.1), 0.018, len * 0.08), MAT.cavity);
+      groove.position.set(rnd(-0.05, 0.05) * len, 0.007, i * len * 0.22);
+      groove.rotation.y = rnd(-0.15, 0.15);
+      g.add(groove);
+    }
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(len * 0.7, 0.012, len * 0.45), MAT.fur);
+    const under = new THREE.Mesh(new THREE.BoxGeometry(len * 0.66, 0.004, len * 0.42), MAT.flesh);
+    under.position.y = -0.008;
+    flap.add(under);
+    flap.position.set(0, 0.03, len * 0.45);
+    flap.rotation.x = rnd(0.6, 1.3); // 뒤집혀 덜렁
+    g.add(flap);
+    if (deep) {
+      const bone = new THREE.Mesh(new THREE.BoxGeometry(len * 0.5, 0.012, 0.014), MAT.bone);
+      bone.position.y = 0.012;
+      g.add(bone);
+    }
+    return g;
+  }
+
+  private wound(style: WoundStyle, strength: number) {
+    const deep = strength > 0.7;
+    switch (style) {
+      case 'slash':
+        return this.slash(THREE.MathUtils.clamp(0.1 + strength * 0.16, 0.1, 0.3), deep);
+      case 'puncture':
+        return this.puncture(THREE.MathUtils.clamp(0.022 + strength * 0.02, 0.022, 0.05));
+      case 'bruise':
+        return this.bruise(THREE.MathUtils.clamp(0.06 + strength * 0.08, 0.06, 0.16), strength > 0.5);
+      case 'tear':
+        return this.tear(THREE.MathUtils.clamp(0.09 + strength * 0.1, 0.09, 0.2), deep);
+      default:
+        return this.gash(THREE.MathUtils.clamp(0.06 + strength * 0.12, 0.06, 0.2), deep);
+    }
+  }
+
+  private addWound(p: Part, worldPoint: THREE.Vector3 | null, strength: number, style: WoundStyle = this.style) {
     const n = this.woundCount.get(p) ?? 0;
     if (n >= 9) return;
     this.woundCount.set(p, n + 1);
@@ -493,16 +625,45 @@ export class Gore {
       local = new THREE.Vector3(rnd(-1, 1) * h.x, rnd(-1, 1) * h.y, rnd(-1, 1) * h.z).multiplyScalar(2);
     }
     const s = this.surface(p, local);
-    const len = THREE.MathUtils.clamp(0.06 + strength * 0.12, 0.06, 0.2);
-    const g = this.gash(len, strength > 0.7);
+    const g = this.wound(style, strength);
     this.place(g, s.pos, s.n);
     p.mesh.add(g);
-    if (strength > 0.5) this.addBleeder(g, p, 0.35 + strength * 0.3, move.goreBleedSec * 0.4);
+    const bleeds = style === 'puncture' || style === 'tear' ? 0.2 : style === 'bruise' ? 0.9 : 0.5;
+    if (strength > bleeds) this.addBleeder(g, p, (style === 'puncture' ? 0.6 : 0.35) + strength * 0.3, move.goreBleedSec * 0.4);
+    // 창이 세게 들어가면 반대편으로 뚫고 나온 구멍
+    if (style === 'puncture' && strength >= 1) {
+      const back = this.surface(p, s.pos.clone().multiplyScalar(-1));
+      const out = this.wound('puncture', strength * 1.2);
+      this.place(out, back.pos, back.n);
+      p.mesh.add(out);
+      this.addBleeder(out, p, 0.8, move.goreBleedSec * 0.5);
+    }
   }
 
   /** 절단면 (Y가 바깥): 근육·지방층·뼈·골수, 목이면 기도·식도·동맥·척추 */
-  private stump(r: number, neck: boolean) {
+  private stump(r: number, neck: boolean, clean = false) {
     const g = this.tag(new THREE.Group());
+    if (clean) {
+      // 식칼: 한 번에 깨끗하게 잘린 평평한 단면 (뼈·골수가 같은 높이)
+      const fatC = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.03, r * 1.03, 0.012, 12), MAT.fat);
+      fatC.position.y = 0.004;
+      g.add(fatC);
+      const face = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.95, r * 0.95, 0.016, 12), MAT.muscle);
+      face.position.y = 0.008;
+      g.add(face);
+      const boneC = new THREE.Mesh(new THREE.CylinderGeometry(r * (neck ? 0.3 : 0.28), r * 0.3, 0.018, 9), MAT.bone);
+      boneC.position.set(0, 0.009, neck ? -r * 0.35 : 0);
+      g.add(boneC);
+      const marrowC = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.14, r * 0.14, 0.02, 8), MAT.marrow);
+      marrowC.position.copy(boneC.position);
+      g.add(marrowC);
+      if (neck) {
+        const tr = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.2, r * 0.2, 0.02, 10, 1, true), MAT.trachea);
+        tr.position.set(0, 0.01, r * 0.4);
+        g.add(tr);
+      }
+      return g;
+    }
     const fat = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.04, r * 1.04, 0.014, 10), MAT.fat);
     fat.position.y = 0.004;
     g.add(fat);
@@ -524,6 +685,16 @@ export class Gore {
       skin.position.set(Math.cos(a) * r, 0.01, Math.sin(a) * r);
       skin.rotation.set(rnd(-0.6, 0.6), -a + Math.PI / 2, rnd(-0.5, 0.5));
       g.add(skin);
+    }
+    if (this.weapon === null || this.weapon === 'claw') {
+      // 뜯겨 나감: 늘어난 힘줄·혈관 가닥이 길게 매달림
+      for (let i = 0; i < 4; i++) {
+        const a = rnd(0, Math.PI * 2);
+        const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.007, rnd(0.06, 0.14), 4).translate(0, 0.05, 0), i % 2 ? MAT.tendon : MAT.heart);
+        strand.position.set(Math.cos(a) * r * 0.5, 0.02, Math.sin(a) * r * 0.5);
+        strand.rotation.set(rnd(-0.5, 0.5), 0, rnd(-0.5, 0.5));
+        g.add(strand);
+      }
     }
     if (neck) {
       const spine = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.28, r * 0.32, 0.08, 7), MAT.bone);
@@ -644,15 +815,30 @@ export class Gore {
     this.screenAmt = Math.min(1, Math.max(this.screenAmt, k * 1.2));
   }
 
+  setWeapon(k: WeaponKind | null) {
+    this.weapon = k;
+  }
+
+  private get style(): WoundStyle {
+    return this.weapon ? STYLE[this.weapon] : 'gash';
+  }
+
   // ---------------------------------------------------------------- 사건 (ragdoll·weapons가 부름)
   /** 무기로 맞음: 맞은 자리에서 피가 튀고 상처가 벌어짐 */
   spray(p: Part, at: THREE.Vector3, strength: number, strong: boolean) {
     const s = Math.min(1.5, strength);
     const c = p.body.translation();
     const out = at.clone().sub(tmp.set(c.x, c.y, c.z)).normalize();
-    this.burst(at, 14 + 40 * s + (strong ? 30 : 0), 2 + 3.5 * s, out, 0.8);
-    this.addWound(p, at, strong ? 1 : s);
-    if (strong) this.gibs_([['flesh', 2], ['furFlesh', 1], ['bone', 1]], at, 3, out);
+    const style = this.style;
+    const n = 14 + 40 * s + (strong ? 30 : 0);
+    if (style === 'slash') this.burst(at, n * 1.2, 2.5 + 4 * s, out, 1.3); // 베면 부채꼴로 넓게 튐
+    else if (style === 'puncture') this.burst(at, n * 0.7, 1.5 + 4.5 * s, out, 0.25); // 찌르면 한 줄기로 쭉
+    else if (style === 'bruise') this.burst(at, n * (s > 0.5 ? 0.9 : 0.3), 1.5 + 3 * s, out, 1.0); // 둔기: 세게 맞아야 터짐
+    else this.burst(at, n, 2 + 3.5 * s, out, 0.8);
+    this.addWound(p, at, strong ? 1 : s, style);
+    if (style === 'tear') this.gibs_([['furFlesh', 1 + (strong ? 2 : 0)], ['flesh', strong ? 2 : 1]], at, 2.5, out); // 집게: 살점이 뜯겨 나감
+    else if (style === 'bruise' && s > 0.6) this.gibs_([['bone', 2], ['flesh', 1]], at, 2.5, out);
+    else if (strong) this.gibs_([['flesh', 2], ['furFlesh', 1], ['bone', 1]], at, 3, out);
     this.fx.squish(at, 0.4 + 0.5 * s);
     this.screenSplat(at, 0.3 + 0.6 * s);
   }
@@ -679,14 +865,15 @@ export class Gore {
     const r = neck ? 0.095 : Math.min(h.x, h.z) * 0.95;
     // 떨어진 쪽
     const sp = this.surface(p, j.part);
-    const a = this.stump(r, neck);
+    const clean = this.weapon === 'cleaver';
+    const a = this.stump(r, neck, clean);
     this.place(a, sp.pos, sp.n);
     p.mesh.add(a);
     this.addBleeder(a, p, 0.6, move.goreBleedSec * 0.6);
     // 몸통 쪽 (팔·다리가 쓰이는 자리에서 뿜어 나옴)
     const torso = doll.parts.torso;
     const st = this.surface(torso, j.torso);
-    const b = this.stump(r, neck);
+    const b = this.stump(r, neck, clean);
     this.place(b, st.pos, st.n);
     torso.mesh.add(b);
     this.addBleeder(b, torso, neck ? 1.6 : 1.1, move.goreBleedSec);
@@ -701,6 +888,10 @@ export class Gore {
   destroyed(p: Part) {
     const t = p.body.translation();
     const at = new THREE.Vector3(t.x, t.y, t.z);
+    if (this.weapon === 'hammer') {
+      this.pulverize(p, at);
+      return;
+    }
     this.fx.squish(at, 1.2);
     this.screenSplat(at, 1.2);
     if (p.name === 'head') {
@@ -739,6 +930,29 @@ export class Gore {
       this.burst(at, 60, 3.5);
       this.gibs_([['bone', 3], ['flesh', 4], ['furFlesh', 2]], at, 3);
     }
+  }
+
+  /** 망치 강타: 부위가 통째로 산산조각 — 피 안개 + 뼈·살점·장기 조각이 사방으로 */
+  private pulverize(p: Part, at: THREE.Vector3) {
+    this.fx.squish(at, 1.5);
+    this.fx.crunchBig(at);
+    this.screenSplat(at, 1.6);
+    this.burst(at, 280, 6.5);
+    this.burst(at, 120, 2.2);
+    const lists: Record<string, [GibKind, number][]> = {
+      head: [['skull', 16], ['brain', 9], ['eye', 2], ['tooth', 9], ['flesh', 10], ['furFlesh', 7]],
+      torso: [['rib', 9], ['bone', 7], ['heart', 1], ['lung', 3], ['liver', 2], ['stomach', 1], ['kidney', 2], ['gut', 6], ['flesh', 16], ['furFlesh', 9]],
+      limb: [['bone', 8], ['flesh', 10], ['furFlesh', 6]],
+    };
+    const key = p.name === 'head' || p.name === 'torso' ? p.name : 'limb';
+    this.gibs_(lists[key], at, 5.5);
+    const y = this.groundBelow(at);
+    if (y > -1e8) {
+      for (let i = 0; i < 6; i++)
+        this.decal(new THREE.Vector3(at.x + rnd(-0.4, 0.4), y, at.z + rnd(-0.4, 0.4)), UP, rnd(0.2, 0.45));
+      this.pool(at, key === 'torso' ? 1.3 : 0.7);
+    }
+    p.owner.pulverize(p);
   }
 
   /** 배가 갈라짐: 갈비뼈·장기가 보이고, 장기가 튀어나가고, 창자가 쏟아짐 */
@@ -888,7 +1102,7 @@ export class Gore {
     // 살점·장기
     for (const g of this.gibs) {
       if (g.rest) continue;
-      const hit = this.stepBallistic(g, dt, 0.2);
+      const hit = this.stepBallistic(g, dt, 0.2, g.r);
       g.mesh.rotation.x += g.spin.x * dt;
       g.mesh.rotation.y += g.spin.y * dt;
       g.mesh.rotation.z += g.spin.z * dt;
@@ -914,7 +1128,8 @@ export class Gore {
         g.vel.x *= 0.5;
         g.vel.z *= 0.5;
         g.spin.multiplyScalar(0.45);
-        if (impact < 1 && Math.hypot(g.vel.x, g.vel.z) < 0.35) {
+        // 바닥에 닿은 채 느려지면 멈춤 (전에는 닿을 때마다 위로 올려서 계속 통통 튀었음)
+        if (impact < 1.6 && Math.hypot(g.vel.x, g.vel.z) < 0.4) {
           g.rest = true;
           g.pos.y = g.ground + g.r * 0.6;
         }

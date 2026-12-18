@@ -420,8 +420,19 @@ export class WeaponSystem {
     return best ?? move.weaponRestDepth;
   }
 
-  /** 물리 한 단계마다: 무기 머리 목표 → 손 목표, 방향 갱신, 판정 */
+  /** 물리 한 단계마다. 이 동안 생긴 상처는 이 무기 모양으로 (gore.ts) */
   fixedUpdate(dt: number) {
+    const g = gore();
+    g?.setWeapon(this.hand ? this.kind : null);
+    try {
+      this.fixedUpdateInner(dt);
+    } finally {
+      g?.setWeapon(null);
+    }
+  }
+
+  /** 무기 머리 목표 → 손 목표, 방향 갱신, 판정 */
+  private fixedUpdateInner(dt: number) {
     const h = this.hand;
     if (this.side && (!h || h.hold !== 'weapon')) {
       // 손이 몸으로 돌아갔거나(처음 위치로 등) 무기를 놓침

@@ -862,6 +862,15 @@ export class Round {
   /** AI 몬스터 처치: 무기 종류대로 (식칼=목 절단, 망치=머리 파손, 창·집게=몸통 파손) */
   private aiKill(s: Participant) {
     if (s.life === 'dead') return;
+    gore()?.setWeapon(this.aiWeaponKind);
+    try {
+      this.aiKillInner(s);
+    } finally {
+      gore()?.setWeapon(null);
+    }
+  }
+
+  private aiKillInner(s: Participant) {
     const doll = s.doll;
     let part: Part;
     if (this.aiWeaponKind === 'cleaver' && doll.parts.head.attached) {

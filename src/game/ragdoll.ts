@@ -70,6 +70,8 @@ export interface Part {
   hitStep: number;
   /** 이 시각(performance.now)까지 하얗게 번쩍임 (타격 표시) */
   flashUntil: number;
+  /** 망치로 산산조각남: 부위가 사라지고 조각만 남음 */
+  pulverized: boolean;
 }
 
 export interface RagdollEvents {
@@ -121,7 +123,7 @@ export class Ragdoll {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), mat);
       this.decorate(name, mesh);
       scene.add(mesh);
-      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0 };
+      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0, pulverized: false };
       this.byCollider.set(collider.handle, parts[name]);
     }
     this.parts = parts;
@@ -210,6 +212,7 @@ export class Ragdoll {
       p.collider.setContactForceEventThreshold(Math.max(1, move.impactMinSpeed * p.collider.mass() * 60 * 0.5));
       p.hp = this.maxHp(name);
       p.destroyed = false;
+      p.pulverized = false;
       p.attached = true;
       p.overMs = 0;
       p.tension = 0;
@@ -341,10 +344,19 @@ export class Ragdoll {
     p.destroyed = true;
     const at = v3(p.body.translation());
     this.events.destroy(p, at);
-    gore()?.destroyed(p);
     if (p.name === 'head') this.die('머리 파손');
     else if (p.name === 'torso') this.die('몸통 파손');
+    gore()?.destroyed(p);
     if (p.name !== 'torso') this.detach(p, 'destroyed'); // 부서진 머리·팔·다리는 떨어져 나감
+  }
+
+  /** 산산조각 (망치 강타): 부위를 없애고 (조각은 gore.ts가 뿌림), 몸통이면 나머지 부위도 다 떨어짐 */
+  pulverize(p: Part) {
+    if (p.pulverized) return;
+    p.pulverized = true;
+    p.mesh.visible = false;
+    p.body.setEnabled(false);
+    if (p.name === 'torso') for (const n of PART_NAMES) if (n !== 'torso' && this.parts[n].attached) this.detach(this.parts[n], 'cut');
   }
 
   private die(reason: string) {

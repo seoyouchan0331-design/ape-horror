@@ -196,6 +196,15 @@ export class Feedback implements PlayerFeedback {
     this.tone(130, 45, 0.18, vol * 0.5);
   }
 
+  /** 망치로 산산조각: 뼈가 으스러지는 큰 소리 */
+  crunchBig(point: THREE.Vector3) {
+    const vol = move.thumpVolume * Math.max(0, 1 - point.distanceTo(this.listener) / 40);
+    this.tone(70, 30, 0.35, vol);
+    this.noiseHit(700, 0.3, vol * 0.8);
+    for (let i = 0; i < 4; i++) setTimeout(() => this.noiseHit(2500 + Math.random() * 2000, 0.05, vol * 0.4, 'bandpass'), i * 35);
+    this.shake = Math.max(this.shake, move.shakeOnBeat * 6 * (vol > 0 ? 1 : 0));
+  }
+
   /** 동맥에서 피 뿜는 소리 (쉬익) */
   spurt(point: THREE.Vector3, strength: number) {
     const vol = move.thumpVolume * strength * Math.max(0, 1 - point.distanceTo(this.listener) / 15);
