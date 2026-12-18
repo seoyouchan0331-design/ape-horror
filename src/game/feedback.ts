@@ -51,6 +51,15 @@ export class Feedback implements PlayerFeedback {
     return this.audio;
   }
 
+  get noiseBuffer() {
+    return this.noise;
+  }
+
+  /** 소리 듣는 위치 (내 몸). 다른 유인원 발소리 크기를 거리로 줄임 */
+  readonly listener = new THREE.Vector3();
+  /** 내가 몬스터면 발소리가 무거움 */
+  heavySteps = false;
+
   get audioRunning() {
     return this.audio?.state === 'running';
   }
@@ -91,9 +100,16 @@ export class Feedback implements PlayerFeedback {
 
   plant(point: THREE.Vector3, kind: Surface, strength: number) {
     const v = move.thumpVolume * Math.min(1.4, 0.6 + strength * 0.4);
-    // "턱": 낮은 쿵 + 짧은 먼지 소리
-    this.tone(kind === 'wall' ? 160 : 110, 45, 0.12, v * 0.7);
-    this.noiseHit(kind === 'wall' ? 900 : 600, 0.09, v * 0.5);
+    if (this.heavySteps) {
+      // 몬스터: 더 낮고 무거운 쿵
+      this.tone(kind === 'wall' ? 110 : 70, 30, 0.2, v * 0.9);
+      this.noiseHit(kind === 'wall' ? 600 : 350, 0.14, v * 0.6);
+      this.shake += 0.01;
+    } else {
+      // "턱": 낮은 쿵 + 짧은 먼지 소리
+      this.tone(kind === 'wall' ? 160 : 110, 45, 0.12, v * 0.7);
+      this.noiseHit(kind === 'wall' ? 900 : 600, 0.09, v * 0.5);
+    }
     this.spawnDust(point, kind === 'wall' ? 4 : 6);
   }
 
@@ -178,7 +194,36 @@ export class Feedback implements PlayerFeedback {
     }
   }
 
-  // ---- 술래 판 (6단계) ----
+  // ---- 술래 판 (6단계) / 분위기 (7단계) ----
+  /** 다른 유인원(AI) 발소리: 거리에 따라 작아짐. 몬스터는 무겁게 쿵쿵 */
+  remoteStep(point: THREE.Vector3, heavy: boolean, strength: number) {
+    const d = point.distanceTo(this.listener);
+    const range = heavy ? 40 : 18;
+    if (d > range) return;
+    const fall = 1 - d / range;
+    const v = move.stepVolume * fall * fall * Math.min(1.3, 0.6 + strength * 0.4);
+    if (heavy) {
+      this.tone(65, 28, 0.22, v * 0.8);
+      this.noiseHit(300, 0.15, v * 0.5);
+      if (d < 10) this.shake += 0.012 * (1 - d / 10);
+    } else {
+      this.tone(120, 50, 0.08, v * 0.35);
+      this.noiseHit(700, 0.06, v * 0.3);
+    }
+  }
+
+  /** 심장 박동 "쿵-쿵" */
+  heartbeat(vol: number) {
+    this.tone(62, 38, 0.13, vol);
+    setTimeout(() => this.tone(55, 34, 0.12, vol * 0.65), 150);
+  }
+
+  /** 형광등 지직 */
+  crackle(vol: number) {
+    this.noiseHit(3200, 0.05, vol, 'bandpass');
+    this.tone(120, 118, 0.05, vol * 0.4);
+  }
+
   /** 소나 핑: 맵 전체에 울리는 "핑" */
   ping() {
     this.tone(1400, 1350, 0.35, 0.18);

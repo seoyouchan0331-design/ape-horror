@@ -258,3 +258,13 @@ html, body {
   font-size: 16px;
   color: #fff;
 }
+
+/* 7단계: 몬스터가 가까우면 화면 가장자리가 붉게 어두워짐 (투명도는 ambience.ts가 바꿈) */
+#fear-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 45%, rgba(60, 0, 0, 0.55) 75%, rgba(20, 0, 0, 0.9) 100%);
+}

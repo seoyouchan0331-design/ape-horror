@@ -315,8 +315,12 @@ export interface Facility {
   survivorSpawn: THREE.Vector3;
   /** 손으로 쥐고 던질 수 있는 물건 (상자 등) */
   props: Prop[];
-  /** 술래 판 분위기로 (어둡게, 연습장 조명 끔) */
+  /** 술래 판 분위기로 (연습장 조명 끔, 형광등 아래 누런 실내) */
   enter(scene: THREE.Scene): void;
+  /** near 근처 형광등 하나를 깜빡이기 시작. 그 등 위치를 돌려줌 (없으면 null) */
+  flicker(near: THREE.Vector3): THREE.Vector3 | null;
+  /** 깜빡임 진행 (매 화면) */
+  updateFlicker(now: number): void;
 }
 
 export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility {
@@ -518,6 +522,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     }
   }
   const panelGeo = new THREE.BoxGeometry(1.2, 0.05, 0.6);
+  let litInst: THREE.InstancedMesh | null = null;
   for (const [list, color] of [
     [lit, COLORS.panel],
     [dead, COLORS.panelDead],
@@ -525,7 +530,16 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     const inst = new THREE.InstancedMesh(panelGeo, glow(color), list.length);
     list.forEach((m, i) => inst.setMatrixAt(i, m));
     group.add(inst);
+    if (list === lit) litInst = inst;
   }
+  const litPos = lit.map((m) => new THREE.Vector3().setFromMatrixPosition(m));
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+  /** 지금 깜빡이는 등: 번호 · 끝나는 시각 · 다음 바뀌는 시각 · 켜져 있는지 */
+  let flick: { i: number; until: number; next: number; on: boolean } | null = null;
+  const showPanel = (i: number, on: boolean) => {
+    litInst!.setMatrixAt(i, on ? lit[i] : hidden);
+    litInst!.instanceMatrix.needsUpdate = true;
+  };
 
   // 숨을 곳·장애물 (고정): [칸 x, 칸 z, 층, 종류, 칸 안 위치 dx, dz (칸 크기에 대한 비율 -0.5~0.5)]
   // 백룸 느낌: 기둥, 쌓인 종이 상자, 서류함, 버려진 책상. 긴 순환로는 비워 둠 (달리는 길)
@@ -594,6 +608,28 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     monsterSpawn,
     survivorSpawn,
     props,
+    flicker(near: THREE.Vector3) {
+      if (flick) return null;
+      const close = litPos.map((p, i) => [p.distanceTo(near), i]).filter(([d]) => d < 25);
+      if (!close.length) return null;
+      const i = close[Math.floor(Math.random() * close.length)][1];
+      const now = performance.now();
+      flick = { i, until: now + 400 + Math.random() * 700, next: now, on: true };
+      return litPos[i];
+    },
+    updateFlicker(now: number) {
+      if (!flick) return;
+      if (now >= flick.until) {
+        showPanel(flick.i, true);
+        flick = null;
+        return;
+      }
+      if (now >= flick.next) {
+        flick.on = !flick.on;
+        showPanel(flick.i, flick.on);
+        flick.next = now + 40 + Math.random() * 110;
+      }
+    },
     enter(sc: THREE.Scene) {
       group.visible = true;
       // 형광등 아래 누런 실내: 점광원은 끄고(연습장 등 포함), 전체 조명을 밝고 따뜻하게

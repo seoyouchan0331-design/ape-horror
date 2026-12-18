@@ -152,6 +152,13 @@ const defs = {
   renderScale: { label: '화질 (화면 해상도 배율, 낮을수록 빠름·흐림. iPad 레티나는 최대 2)', group: '화면', min: 0.5, max: 2, step: 0.25, def: 1.25 },
   showFps: { label: 'FPS 표시 (0=끔 / 1=켬)', group: '화면', min: 0, max: 1, step: 1, def: 1 },
 
+  // ---- 소리 · 분위기 (7단계) ----
+  ambienceVolume: { label: '배경음 (형광등 윙윙·지직) 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.6 },
+  stepVolume: { label: '다른 유인원 발소리 크기 (몬스터는 멀리서도 쿵쿵)', group: '소리', min: 0, max: 1, step: 0.05, def: 0.7 },
+  heartbeatVolume: { label: '심장 박동 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.8 },
+  heartRange: { label: '몬스터가 이 거리(m) 안이면 심장이 뜀', group: '소리', min: 5, max: 60, step: 1, def: 28 },
+  fearVignette: { label: '몬스터가 가까우면 화면 가장자리 붉어짐·흔들림 세기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.8 },
+
   // ---- 카메라 / 손맛 ----
   cameraDistance: { label: '카메라 거리 (m)', group: '카메라·손맛', min: 1.5, max: 8, step: 0.1, def: 3.4 },
   cameraHeight: { label: '카메라 높이 (m)', group: '카메라·손맛', min: 0, max: 3, step: 0.05, def: 1.1 },

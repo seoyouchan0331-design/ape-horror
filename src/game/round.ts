@@ -285,8 +285,17 @@ export class Round {
   private ensurePool(n: number) {
     while (this.pool.length < n) {
       const i = this.pool.length + 1;
-      const ape = new Player(this.d.world, this.d.scene, new THREE.Vector3(0, -50 - i * 3, 0), SILENT);
-      this.pool.push(this.makeParticipant(i, `AI ${i}`, false, ape));
+      // AI 발소리: 내 귀에 거리만큼 작게 (몬스터는 무겁게)
+      const holder: { p: Participant | null } = { p: null };
+      const fb: PlayerFeedback = {
+        ...SILENT,
+        plant: (pt, _kind, s) => {
+          if (holder.p && holder.p.ape.active && this.active) this.d.fx.remoteStep(pt, holder.p.role === 'monster', s);
+        },
+      };
+      const ape = new Player(this.d.world, this.d.scene, new THREE.Vector3(0, -50 - i * 3, 0), fb);
+      holder.p = this.makeParticipant(i, `AI ${i}`, false, ape);
+      this.pool.push(holder.p);
     }
     for (let i = 0; i < this.pool.length; i++) if (i >= n) this.pool[i].ape.setActive(false);
     this.list.length = 0;
@@ -368,7 +377,10 @@ export class Round {
     p.ape.holdSlows = !m || move.monsterHoldSlow >= 1;
     p.ape.hands.left.strength = p.ape.hands.right.strength = m ? move.monsterStrength : 1;
     p.doll.breakScale = m ? 1 : move.monsterTearScale; // 생존자 인형은 몬스터가 쉽게 뜯음
-    if (p.isMe) this.d.weapons.strongScale = m ? move.monsterStrongHitScale : 1;
+    if (p.isMe) {
+      this.d.weapons.strongScale = m ? move.monsterStrongHitScale : 1;
+      this.d.fx.heavySteps = m; // 내가 몬스터면 내 발소리도 무겁게
+    }
   }
 
   /** 손으로 쥘 수 있는 것: 기본 물건 + 자유로운 생존자 몸 + 인형 부위 */

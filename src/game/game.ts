@@ -16,6 +16,7 @@ import { WeaponSystem } from './weapons';
 import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 import { Round } from './round';
 import { buildFacility } from './facility';
+import { Ambience } from './ambience';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
@@ -49,6 +50,7 @@ export async function startGame(app: HTMLElement) {
     <div id="rd-dark" hidden><div>몬스터는 숨는 시간 동안 못 움직여요<br/><b id="rd-dark-sec"></b></div></div>
     <div id="rd-center" hidden></div>
     <div id="rd-notice" hidden></div>
+    <div id="fear-vignette"></div>
     <div id="charge" hidden><div></div></div>
     <div id="squeeze" hidden><div></div></div>
     <div id="aim-cursor" hidden></div>
@@ -146,6 +148,8 @@ export async function startGame(app: HTMLElement) {
   weapons = new WeaponSystem(world, scene, rig.camera, player, allDolls, fx);
   // 술래 판 (6단계)
   round = new Round({ world, scene, fx, me: player, weapons, grabbables, baseGrabbables, facility });
+  // 7단계 사운드·화면 효과 (술래 판 분위기)
+  const ambience = new Ambience(fx, facility, $('fear-vignette'));
   for (const b of round.aiBodies) noDamageBodies.add(b.handle);
   // 무기를 들면 손가락은 무기 조종 / 잡혀 있으면 손 조작 잠김
   hands.captured = () => weapons!.side !== null || round!.meLocked;
@@ -248,6 +252,7 @@ export async function startGame(app: HTMLElement) {
       ragdoll.setActive(false);
       $('btn-dummy').hidden = true;
       facility.enter(scene);
+      ambience.start();
       round!.start(performance.now());
       return;
     }
@@ -494,6 +499,7 @@ export async function startGame(app: HTMLElement) {
     net.update(dt);
     player.render(dt, now);
     round!.render(dt, now);
+    ambience.update(dt, now, round!);
     // 새 판이 시작되면 카메라를 내 몸이 보는 쪽으로 (몬스터는 반대편 끝에서 시작함)
     if (round!.roundNo !== seenRound) {
       seenRound = round!.roundNo;
