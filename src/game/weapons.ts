@@ -201,7 +201,8 @@ export class WeaponSystem {
   private allParts(): Part[] {
     return this.ragdolls()
       .filter((r) => r.active)
-      .flatMap((r) => Object.values(r.parts));
+      .flatMap((r) => Object.values(r.parts))
+      .filter((p) => p.body.isEnabled()); // 치워 둔 부위는 판정 안 함
   }
 
   get def() {
@@ -231,7 +232,13 @@ export class WeaponSystem {
       this.fx.weaponDraw();
       return;
     }
-    const side = this.player.activeSide;
+    // 조작 중인 손이 뭔가 쥐고 있으면 반대 손에 꺼냄 (한 손으로 생존자를 쥔 채 다른 손으로 무기)
+    let side = this.player.activeSide;
+    const otherSide: Side = side === 'right' ? 'left' : 'right';
+    if (this.player.hands[side].hold !== 'none' && this.player.hands[otherSide].hold === 'none') {
+      side = otherSide;
+      this.player.activeSide = side;
+    }
     const hand = this.player.hands[side];
     if (hand.mode !== 'touch') hand.enterTouch(this.player.visualHand(side));
     if (!hand.holdWeapon()) {

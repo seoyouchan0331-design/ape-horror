@@ -14,12 +14,13 @@ import { HandController } from './handController';
 import { Ragdoll, PART_NAMES, PART_LABEL } from './ragdoll';
 import { WeaponSystem } from './weapons';
 import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
+import { Round, MONSTER_SPAWN } from './round';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
 const DUMMY_HOME = new THREE.Vector3(2.6, 0.62, 8.2);
 
-/** 1~5단계: 이동 + 손 조작 + 부위 분리 인형 + 무기 + 온라인 멀티(P2P) 프로토타입 */
+/** 1~6단계: 이동 + 손 조작 + 부위 분리 인형 + 무기 + 온라인 멀티(P2P) 시험판 + 술래 모드(AI 상대) */
 export async function startGame(app: HTMLElement) {
   app.innerHTML = `
     <div id="view"></div>
@@ -36,9 +37,17 @@ export async function startGame(app: HTMLElement) {
       방: <b id="st-room">혼자 하기</b> <span id="st-net"></span>
     </div>
     <div id="hud-dummy" class="hud">
-      <div class="dummy-title">더미 인형 <span id="dummy-dead"></span></div>
+      <div class="dummy-title"><span id="dummy-title">더미 인형</span> <span id="dummy-dead"></span></div>
       <div id="dummy-parts"></div>
     </div>
+    <div id="hud-round" hidden>
+      <div class="role" id="rd-role"></div>
+      <div class="timer" id="rd-timer"></div>
+      <div class="info" id="rd-info"></div>
+    </div>
+    <div id="rd-dark" hidden><div>몬스터는 숨는 시간 동안 못 움직여요<br/><b id="rd-dark-sec"></b></div></div>
+    <div id="rd-center" hidden></div>
+    <div id="rd-notice" hidden></div>
     <div id="charge" hidden><div></div></div>
     <div id="squeeze" hidden><div></div></div>
     <div id="aim-cursor" hidden></div>
@@ -55,12 +64,13 @@ export async function startGame(app: HTMLElement) {
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
-      <h1>5단계 · 온라인 멀티 테스트</h1>
-      <p>방을 만들면 4글자 <b>방 코드</b>가 생겨요. 친구는 같은 주소로 들어와서 그 코드를 넣으면 같이 놀 수 있어요.<br/>
-      가까이 있으면 목소리가 크게, 멀어지면 작게 들려요 (마이크 허락 필요).</p>
+      <h1>6단계 · 술래 모드 (AI 상대)</h1>
+      <p><b>AI랑 하기</b>: 나와 AI들 중 한 명이 랜덤으로 몬스터가 돼요. 생존자는 숨고 도망치고, 몬스터는 잡아서 처치!<br/>
+      <b>연습장</b>: 더미 인형으로 이동·손·무기 연습. <b>방 만들기/들어가기</b>: 온라인 멀티 시험판 (보류 중).</p>
       <div class="lobby" id="lobby" hidden>
-        <button id="btn-solo">혼자 하기</button>
-        <button id="btn-host">방 만들기</button>
+        <button id="btn-ai">AI랑 하기</button>
+        <button id="btn-solo" class="sub">연습장</button>
+        <button id="btn-host" class="sub">방 만들기</button>
         <div class="join"><input id="room-code" maxlength="4" placeholder="방 코드" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button id="btn-join">들어가기</button></div>
       </div>
       <div class="tap" id="start-tap">불러오는 중…</div>
@@ -98,10 +108,14 @@ export async function startGame(app: HTMLElement) {
   };
   let weapons: WeaponSystem | null = null;
   // 손으로 쥘 수 있는 것 = 물건 + 인형 부위
-  const grabbables = [...props, ...ragdoll.asProps()];
+  const baseGrabbables = [...props, ...ragdoll.asProps()];
+  const grabbables = [...baseGrabbables]; // 술래 판에서는 round.ts가 생존자 몸·인형을 더 넣음
   const events = new RAPIER.EventQueue(true);
   // 플레이어 몸·손과 부딪힌 건 피해로 안 침 (벽·바닥·물건·다른 부위와의 충격만)
   const noDamageBodies = new Set([player.body.handle, ...handList.map((h) => h.body.handle)]);
+  let round: Round | null = null;
+  const allDolls = () => (round ? [ragdoll, ...round.dolls] : [ragdoll]);
+  const allHands = () => (round ? [...handList, ...round.aiHands] : handList);
   const rig = new CameraRig(world, player.body);
 
   const resize = () => {
@@ -120,10 +134,14 @@ export async function startGame(app: HTMLElement) {
   keyboard.onEvent((e) => keyQueue.push(e));
   // 손 조작: 한 손가락 = 손, 두 손가락 = 시점 (기획서 3.2)
   const hands = new HandController(world, rig.camera, player, grabbables, handholds, fx, touch, scene);
-  hands.throwGroup = (b) => ragdoll.connectedBodies(b);
+  hands.throwGroup = (b) => allDolls().find((r) => r.partOf(b))?.connectedBodies(b) ?? [];
   // 무기 (4단계): R 꺼내기/넣기, T 종류 바꾸기. 무기를 든 동안 손가락은 무기 직접 조종
-  weapons = new WeaponSystem(world, scene, rig.camera, player, () => [ragdoll], fx);
-  hands.captured = () => weapons!.side !== null; // 무기를 들면 손가락은 무기 조종
+  weapons = new WeaponSystem(world, scene, rig.camera, player, allDolls, fx);
+  // 술래 판 (6단계)
+  round = new Round({ world, scene, fx, me: player, weapons, grabbables, baseGrabbables });
+  for (const b of round.aiBodies) noDamageBodies.add(b.handle);
+  // 무기를 들면 손가락은 무기 조종 / 잡혀 있으면 손 조작 잠김
+  hands.captured = () => weapons!.side !== null || round!.meLocked;
   touch.onGesture((g) => {
     if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);
     hands.onGesture(g);
@@ -131,8 +149,15 @@ export async function startGame(app: HTMLElement) {
   });
   keyboard.onEvent((e) => {
     if (e.down && e.action === 'switchHand') hands.switchHand();
-    if (e.down && e.action === 'weapon') weapons!.toggle();
-    if (e.down && e.action === 'cycleWeapon') weapons!.cycle();
+    // 무기: 연습장에서는 아무나, 술래 판에서는 몬스터만 (종류는 판마다 랜덤이라 못 바꿈)
+    if (e.down && e.action === 'weapon') {
+      if (round!.weaponAllowed && !round!.meLocked) weapons!.toggle();
+      else fx.blocked();
+    }
+    if (e.down && e.action === 'cycleWeapon') {
+      if (!round!.active) weapons!.cycle();
+      else fx.blocked();
+    }
   });
 
   // PC 디버그: 마우스 오른쪽 버튼 드래그로 시점 회전
@@ -155,7 +180,15 @@ export async function startGame(app: HTMLElement) {
   $('btn-tune').onclick = () => tuning.toggle();
   // 내 시작 위치 (멀티에서는 사람마다 조금씩 다른 자리 → 겹쳐서 안 보이는 일 방지)
   const mySpawn = SPAWN.clone();
-  $('btn-respawn').onclick = () => player.respawn(mySpawn);
+  $('btn-respawn').onclick = () => {
+    // 끼었을 때 빼내기용. 술래 판에서는 자유로울 때만 (잡힌 채로 탈출 금지)
+    if (round!.active) {
+      if (round!.meLocked || player.frozen) return;
+      player.respawn(round!.iAmMonster ? MONSTER_SPAWN : SPAWN);
+      return;
+    }
+    player.respawn(mySpawn);
+  };
   $('btn-dummy').onclick = resetDummy;
   // ---- 시작 화면: 혼자 하기 / 방 만들기 / 코드로 들어가기 ----
   const net = new Multiplayer(scene, world, player, weapons!, fx);
@@ -174,7 +207,7 @@ export async function startGame(app: HTMLElement) {
   // 오버레이를 누른 것이 게임 화면으로 새지 않게
   overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
   codeInput.addEventListener('input', () => (codeInput.value = cleanRoomCode(codeInput.value)));
-  const begin = (mode: 'solo' | 'host' | 'join') => {
+  const begin = (mode: 'ai' | 'solo' | 'host' | 'join') => {
     let code = '';
     if (mode === 'join') {
       code = cleanRoomCode(codeInput.value);
@@ -186,6 +219,14 @@ export async function startGame(app: HTMLElement) {
     }
     fx.unlockAudio();
     overlay.remove();
+    if (mode === 'ai') {
+      // 술래 판: 더미 인형은 치우고 판 시작
+      resetDummy();
+      ragdoll.setActive(false);
+      $('btn-dummy').hidden = true;
+      round!.start(performance.now());
+      return;
+    }
     if (mode === 'solo') return;
     if (mode === 'host') code = makeRoomCode();
     history.replaceState(null, '', `?room=${code}`); // 이 주소를 보내면 친구 화면에 코드가 미리 채워짐
@@ -198,6 +239,7 @@ export async function startGame(app: HTMLElement) {
     void net.start(code, mode === 'host');
     $('btn-mic').hidden = false;
   };
+  $('btn-ai').onclick = () => begin('ai');
   $('btn-solo').onclick = () => begin('solo');
   $('btn-host').onclick = () => begin('host');
   $('btn-join').onclick = () => begin('join');
@@ -264,13 +306,19 @@ export async function startGame(app: HTMLElement) {
     $('st-room').textContent = net.online ? `${net.code}${net.isHost ? ' (호스트)' : ''}` : '혼자 하기';
     $('st-net').textContent = net.online ? `· ${net.status}${net.micError ? ' · ' + net.micError : ''}` : '';
     $('btn-mic').textContent = net.micOn ? '🎤 마이크 끄기' : '🔇 마이크 켜기';
+    updateRoundHud(now);
 
-    // 더미 인형 상태: 부위별 내구도 막대 + 관절에 걸린 힘
-    $('dummy-dead').textContent = ragdoll.dead ? `· 사망 (${ragdoll.deathReason})` : '';
+    // 인형 상태: 부위별 내구도 막대 + 관절에 걸린 힘
+    // (연습장 = 더미 인형 / 술래 판 = 내가 잡혔으면 내 인형, 내가 몬스터로 쥐고 있으면 그 인형)
+    const doll = round!.active ? round!.focusDoll() : ragdoll;
+    $('hud-dummy').hidden = !doll;
+    if (doll) $('dummy-title').textContent = !round!.active ? '더미 인형' : doll === round!.me.doll ? '내 몸' : '잡은 생존자';
+    if (doll) $('dummy-dead').textContent = doll.dead ? `· 사망 (${doll.deathReason})` : '';
     for (const name of PART_NAMES) {
-      const p = ragdoll.parts[name];
+      if (!doll) break;
+      const p = doll.parts[name];
       const row = dummyRows[name];
-      const hp01 = p.hp / Math.max(1, ragdoll.maxHp(name));
+      const hp01 = p.hp / Math.max(1, doll.maxHp(name));
       row.bar.style.width = `${hp01 * 100}%`;
       row.state.textContent = p.destroyed
         ? '파손'
@@ -281,6 +329,41 @@ export async function startGame(app: HTMLElement) {
             : '';
       row.el.classList.toggle('off', !p.attached || p.destroyed);
     }
+  }
+  /** 술래 판 HUD: 역할·남은 시간·생존자 수·다음 핑, 가운데 큰 글자, 몬스터 숨는 시간 어둡게 */
+  function updateRoundHud(now: number) {
+    const r = round!;
+    $('hud-round').hidden = !r.active;
+    $('rd-dark').hidden = !(r.active && r.phase === 'hide' && r.iAmMonster);
+    const center = $('rd-center');
+    const notice = $('rd-notice');
+    if (!r.active) {
+      center.hidden = true;
+      notice.hidden = true;
+      return;
+    }
+    const left = Math.max(0, Math.ceil((r.phaseEnd - now) / 1000));
+    const mmss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    const roleEl = $('rd-role');
+    roleEl.textContent = r.iAmMonster ? `👹 너는 몬스터! (무기: ${weapons!.label}, R로 꺼내기)` : '🐒 너는 생존자 — 숨고 도망쳐!';
+    roleEl.className = `role ${r.iAmMonster ? 'monster' : 'survivor'}`;
+    const phaseName = { idle: '', intro: '곧 시작', hide: '숨는 시간', hunt: '사냥', result: '결과' }[r.phase];
+    $('rd-timer').textContent = `${r.roundNo}판 · ${phaseName} ${r.phase === 'result' ? '' : mmss}`;
+    const ping = r.phase === 'hunt' ? ` · 다음 핑 ${Math.max(0, Math.ceil((r.nextPingAt - now) / 1000))}초` : '';
+    const me = r.me;
+    const myState = me.role === 'survivor' ? { free: '', caught: ' · 나: 잡힘!', down: ' · 나: 쓰러짐', dead: ' · 나: 죽음 (관전 중)' }[me.life] : '';
+    $('rd-info').textContent = `생존자 ${r.aliveCount}/${r.survivors.length}명 살아 있음${ping}${myState}`;
+    $('rd-dark-sec').textContent = `${left}초`;
+
+    let big = '';
+    if (r.phase === 'intro') big = r.iAmMonster ? '이번 판 몬스터는… <b>나!</b>' : `이번 판 몬스터는… <b>${r.monster!.name}</b>`;
+    else if (r.phase === 'hide' && !r.iAmMonster) big = `숨어라! <b>${left}</b>초 뒤 몬스터가 풀려나요`;
+    else if (r.phase === 'result') big = `${r.resultText}<br/><small>${left}초 뒤 다음 판</small>`;
+    center.hidden = !big;
+    if (big) center.innerHTML = big;
+    center.classList.toggle('win', r.phase === 'result' && (r.monsterWon === r.iAmMonster));
+    notice.hidden = now > r.noticeUntil;
+    if (!notice.hidden) notice.textContent = r.notice;
   }
   const dummyRows = Object.fromEntries(
     PART_NAMES.map((name) => {
@@ -296,25 +379,29 @@ export async function startGame(app: HTMLElement) {
   const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
 
   // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, fixedStep: (n: number) => fixedStep(n), THREE } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, round, fixedStep: (n: number) => fixedStep(n), THREE } });
 
   /** 물리 한 단계 (1/60초) */
   function fixedStep(now: number) {
     weapons!.fixedUpdate(FIXED_DT);
     net.fixedUpdate();
     player.fixedUpdate(FIXED_DT, now);
-    ragdoll.fixedUpdate(FIXED_DT, handList);
+    round!.fixedUpdate(FIXED_DT, now); // 판 흐름 + AI 유인원
+    const dolls = allDolls();
+    const hs = allHands();
+    for (const d of dolls) d.fixedUpdate(FIXED_DT, hs);
     world.step(events);
     events.drainContactForceEvents((e) => {
       for (const [mine, other] of [
         [e.collider1(), e.collider2()],
         [e.collider2(), e.collider1()],
       ]) {
-        const part = ragdoll.partOfCollider(mine);
+        let part = null;
+        for (const d of dolls) if ((part = d.partOfCollider(mine))) break;
         if (!part) continue;
         const otherBody = world.getCollider(other)?.parent();
         if (otherBody && noDamageBodies.has(otherBody.handle)) continue;
-        ragdoll.onContactForce(part);
+        part.owner.onContactForce(part);
       }
     });
   }
@@ -323,6 +410,7 @@ export async function startGame(app: HTMLElement) {
   const moveDir = new THREE.Vector3();
   let acc = 0;
   let last = performance.now();
+  let seenRound = 0;
 
   renderer.setAnimationLoop(() => {
     const now = performance.now();
@@ -355,19 +443,34 @@ export async function startGame(app: HTMLElement) {
       }
     }
 
-    if (player.body.translation().y < -10) player.respawn(mySpawn);
-    if (ragdoll.parts.torso.body.translation().y < -10) resetDummy();
+    if (!round!.active && player.body.translation().y < -10) player.respawn(mySpawn);
+    if (ragdoll.active && ragdoll.parts.torso.body.translation().y < -10) resetDummy();
 
     fx.update(dt);
     syncProps(props);
     hands.update();
-    ragdoll.render(handList); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀
+    for (const d of allDolls()) d.render(allHands()); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀
     weapons!.render();
     net.update(dt);
     player.render(dt, now);
-    const p = player.body.translation();
-    const lv = player.body.linvel();
-    rig.update(dt, new THREE.Vector3(p.x, p.y, p.z), fx.shake, Math.hypot(lv.x, lv.z));
+    round!.render(dt, now);
+    // 새 판이 시작되면 카메라를 내 몸이 보는 쪽으로 (몬스터는 반대편 끝에서 시작함)
+    if (round!.roundNo !== seenRound) {
+      seenRound = round!.roundNo;
+      rig.yaw = player.facing + Math.PI;
+    }
+    // 카메라: 평소엔 내 몸, 잡혔으면 내 인형, 죽었으면 몬스터 (관전)
+    const follow = round!.cameraTarget();
+    rig.exclude = follow ? follow.body : player.body;
+    if (follow?.facing !== undefined) {
+      // 관전: 카메라가 몬스터가 보는 방향으로 천천히 돎 (카메라 yaw = 몸 방향 + 180°)
+      let d = follow.facing + Math.PI - rig.yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      rig.rotate(d * (1 - Math.exp(-3 * dt)), 0);
+    }
+    const p = follow ? follow.pos : new THREE.Vector3().copy(player.body.translation());
+    const lv = follow ? follow.body.linvel() : player.body.linvel();
+    rig.update(dt, p, fx.shake, Math.hypot(lv.x, lv.z));
     updateHud(now);
     renderer.render(scene, rig.camera);
   });

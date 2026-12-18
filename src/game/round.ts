@@ -1,0 +1,772 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { move } from '../config/movement';
+import { Player, type PlayerFeedback, type Side } from './player';
+import { ApeDriver } from './apeAI';
+import { Ragdoll, type Part } from './ragdoll';
+import { WEAPON_KINDS, buildWeaponMesh, type WeaponKind, type WeaponSystem } from './weapons';
+import type { Feedback } from './feedback';
+import type { Prop } from './props';
+import type { Hand } from './hand';
+import { SPAWN } from './level';
+import { QUERY_NO_HANDS } from './physicsGroups';
+
+/**
+ * 술래 모드 판 관리자 (기획서 5장, 개발 6단계 — 혼자 AI 상대).
+ * - 참가자 = 나 + AI(aiCount). 판마다 몬스터를 랜덤으로 뽑음 → 나도, AI도 몬스터·생존자 둘 다 될 수 있음.
+ * - 흐름: 소개(3초, 모두 멈춤) → 숨는 시간(몬스터만 멈춤) → 사냥(roundSeconds) → 결과 → 다음 판.
+ * - 생존자: 자유(유인원 몸) → 잡힘(같은 자리에 부위 분리 인형, 스스로 탈출 불가)
+ *   → 놓아주면 쓰러짐 → getUpMs 뒤 살아 있으면 일어남 (잃은 팔은 못 밀고, 잃은 다리마다 느려짐)
+ *   → 머리·몸통을 잃으면 죽음 (시체는 판 끝까지 남음).
+ * - AI도 사람과 같은 몸·같은 규칙 (Q/E로 움직이고, 손으로 잡음) → 나중에 AI 자리를 사람이 대신 채움.
+ */
+
+const INTRO_SEC = 3;
+/** 몬스터 시작점 (기획서 12장 메모) */
+export const MONSTER_SPAWN = new THREE.Vector3(0, 1.2, -18);
+/** AI가 돌아다닐 수 있는 맵 범위 (바깥 벽 안쪽) */
+const BOUND = 21.5;
+
+export type Role = 'monster' | 'survivor';
+export type LifeState = 'free' | 'caught' | 'down' | 'dead';
+export type Phase = 'idle' | 'intro' | 'hide' | 'hunt' | 'result';
+
+/** AI 몸이 내는 소리는 안 냄 (내 귀에 다 들리면 시끄러움) */
+const SILENT: PlayerFeedback = { plant() {}, beat() {}, stagger() {}, jump() {}, whiff() {}, blocked() {} };
+
+export interface Participant {
+  id: number;
+  name: string;
+  isMe: boolean;
+  ape: Player;
+  doll: Ragdoll;
+  /** AI만: 팔 미는 손발 */
+  driver: ApeDriver | null;
+  role: Role;
+  life: LifeState;
+  /** 이번 판에 인형을 한 번이라도 꺼냈는지 (처음이면 새 인형, 아니면 잃은 부위 그대로) */
+  dollUsed: boolean;
+  /** 아무도 안 쥐고 있게 된 시각 (일어나기 계산) */
+  releasedAt: number;
+  deathReason: string;
+  // ---- AI 판단 ----
+  goal: THREE.Vector3 | null;
+  nextThink: number;
+  lastSeen: THREE.Vector3 | null;
+  fleeing: boolean;
+}
+
+interface AiHold {
+  victim: Participant;
+  hand: Hand;
+  killAt: number;
+  dropAt: number;
+}
+
+export interface RoundDeps {
+  world: RAPIER.World;
+  scene: THREE.Scene;
+  fx: Feedback;
+  me: Player;
+  weapons: WeaponSystem;
+  /** 손으로 쥘 수 있는 것 목록 (handController와 같은 배열 — 여기서 내용을 바꿈) */
+  grabbables: Prop[];
+  /** 연습장 물건·더미 인형 (판 동안 쥘 수 있는 것에 같이 넣음) */
+  baseGrabbables: Prop[];
+}
+
+export class Round {
+  phase: Phase = 'idle';
+  /** 이번 판 단계가 끝나는 시각 (performance.now 기준 ms) */
+  phaseEnd = 0;
+  roundNo = 0;
+  monster: Participant | null = null;
+  readonly list: Participant[] = [];
+  /** 결과 문구 */
+  resultText = '';
+  monsterWon = false;
+  nextPingAt = 0;
+  /** 가장 최근 소나 핑 위치 (AI 몬스터가 앎) */
+  private pingSpots: { p: Participant; at: THREE.Vector3 }[] = [];
+  private pingShowUntil = 0;
+  private pingMarks: THREE.Mesh[] = [];
+  private aiHold: AiHold | null = null;
+  private aiWeapon: THREE.Group | null = null;
+  private aiWeaponKind: WeaponKind = 'cleaver';
+  private swingUntil = 0;
+  /** 나에게 보여 줄 짧은 알림 */
+  notice = '';
+  noticeUntil = 0;
+  private pool: Participant[] = [];
+  private meP: Participant;
+
+  constructor(private d: RoundDeps) {
+    this.meP = this.makeParticipant(0, '나', true, d.me);
+    // 소나 핑 표시: 벽 너머로도 보이는 빨간 기둥 (깊이 검사 끔)
+    const geo = new THREE.CylinderGeometry(0.35, 0.35, 7, 10, 1, true).translate(0, 3.5, 0);
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.5, depthTest: false, fog: false, side: THREE.DoubleSide }),
+      );
+      m.renderOrder = 20;
+      m.visible = false;
+      d.scene.add(m);
+      this.pingMarks.push(m);
+    }
+  }
+
+  get me() {
+    return this.meP;
+  }
+  get active() {
+    return this.phase !== 'idle';
+  }
+  get iAmMonster() {
+    return this.active && this.monster?.isMe === true;
+  }
+  /** 내 조작이 잠겼는지 (잡혔거나 쓰러졌거나 죽음) */
+  get meLocked() {
+    return this.active && this.meP.life !== 'free';
+  }
+  /** 무기를 쓸 수 있는지: 연습장이거나 내가 몬스터 */
+  get weaponAllowed() {
+    return !this.active || this.iAmMonster;
+  }
+  get survivors() {
+    return this.list.filter((p) => p.role === 'survivor');
+  }
+  get aliveCount() {
+    return this.survivors.filter((p) => p.life !== 'dead').length;
+  }
+  /** 모든 인형 (무기 판정·손 힘 계산용) */
+  get dolls() {
+    return [this.meP, ...this.pool].map((p) => p.doll);
+  }
+  /** AI 손 포함 모든 손 (인형 관절 판정에 씀) */
+  get aiHands(): Hand[] {
+    return this.pool.flatMap((p) => [p.ape.hands.left, p.ape.hands.right]);
+  }
+  get aiBodies() {
+    return this.pool.flatMap((p) => [p.ape.body, p.ape.hands.left.body, p.ape.hands.right.body]);
+  }
+
+  private makeParticipant(id: number, name: string, isMe: boolean, ape: Player): Participant {
+    const p: Participant = {
+      id,
+      name,
+      isMe,
+      ape,
+      doll: null as unknown as Ragdoll,
+      driver: isMe ? null : new ApeDriver(ape),
+      role: 'survivor',
+      life: 'free',
+      dollUsed: false,
+      releasedAt: 0,
+      deathReason: '',
+      goal: null,
+      nextThink: 0,
+      lastSeen: null,
+      fleeing: false,
+    };
+    const fx = this.d.fx;
+    p.doll = new Ragdoll(this.d.world, this.d.scene, SPAWN, {
+      detach: (_part, at) => fx.snap(at),
+      destroy: (_part, at) => fx.crunch(at),
+      hit: (_part, at, s) => fx.hit(at, s),
+      death: (reason) => this.onDeath(p, reason),
+    });
+    p.doll.setActive(false);
+    return p;
+  }
+
+  /** AI 수만큼 유인원 준비 (모자라면 새로 만들고, 남으면 꺼 둠) */
+  private ensurePool(n: number) {
+    while (this.pool.length < n) {
+      const i = this.pool.length + 1;
+      const ape = new Player(this.d.world, this.d.scene, new THREE.Vector3(0, -50 - i * 3, 0), SILENT);
+      this.pool.push(this.makeParticipant(i, `AI ${i}`, false, ape));
+    }
+    for (let i = 0; i < this.pool.length; i++) if (i >= n) this.pool[i].ape.setActive(false);
+    this.list.length = 0;
+    this.list.push(this.meP, ...this.pool.slice(0, n));
+  }
+
+  // ------------------------------------------------------------------ 판 흐름
+
+  /** AI 판 시작 (시작 화면 "AI랑 하기") */
+  start(now: number) {
+    this.newRound(now);
+  }
+
+  private newRound(now: number) {
+    this.roundNo++;
+    this.ensurePool(Math.round(move.aiCount));
+    this.releaseAiHold();
+    this.d.weapons.putAway();
+    // 몬스터 랜덤 (기획서 5.3 [가설]: 랜덤)
+    this.monster = this.list[Math.floor(Math.random() * this.list.length)];
+    this.aiWeaponKind = WEAPON_KINDS[Math.floor(Math.random() * WEAPON_KINDS.length)];
+    if (this.monster.isMe) this.d.weapons.kind = this.aiWeaponKind; // 몬스터 무기는 판마다 4종 중 랜덤
+    let s = 0;
+    const survivorsN = this.list.length - 1;
+    for (const p of this.list) {
+      p.role = p === this.monster ? 'monster' : 'survivor';
+      p.life = 'free';
+      p.dollUsed = false;
+      p.deathReason = '';
+      p.goal = null;
+      p.lastSeen = null;
+      p.fleeing = false;
+      p.nextThink = 0;
+      p.doll.setActive(false);
+      p.ape.setActive(true);
+      p.ape.armLost = { left: false, right: false };
+      p.ape.pushScale = p.role === 'monster' && !p.isMe ? move.aiMonsterPower : 1;
+      p.ape.setMonsterLook(p.role === 'monster', move.monsterLookScale);
+      let at: THREE.Vector3;
+      if (p.role === 'monster') at = MONSTER_SPAWN.clone();
+      else {
+        // 생존자: 시작 위치 주변에 둥글게
+        const a = (s++ / Math.max(1, survivorsN)) * Math.PI * 2 + 0.4;
+        at = new THREE.Vector3(SPAWN.x + Math.cos(a) * 2.2, SPAWN.y, SPAWN.z + Math.sin(a) * 1.6);
+      }
+      p.ape.respawn(at);
+      p.ape.facing = p.role === 'monster' ? 0 : Math.PI; // 몬스터는 생존자 쪽(+z), 생존자는 벽 쪽
+      p.driver?.stop(now);
+    }
+    this.updateGrabbables();
+    this.setPhase('intro', now, INTRO_SEC);
+    this.d.fx.horn(true);
+  }
+
+  private setPhase(phase: Phase, now: number, sec: number) {
+    this.phase = phase;
+    this.phaseEnd = now + sec * 1000;
+    const frozenAll = phase === 'intro' || phase === 'result';
+    for (const p of this.list) p.ape.frozen = frozenAll || (phase === 'hide' && p.role === 'monster');
+    if (phase === 'hunt') {
+      this.nextPingAt = now + move.pingIntervalSec * 1000;
+      this.d.fx.horn(false);
+    }
+    if (phase === 'hide') {
+      for (const p of this.list) if (!p.isMe && p.role === 'survivor') p.goal = this.pickHideSpot(p);
+    }
+  }
+
+  /** 손으로 쥘 수 있는 것: 기본 물건 + 자유로운 생존자 몸 + 인형 부위 */
+  private updateGrabbables() {
+    const g = this.d.grabbables;
+    g.length = 0;
+    g.push(...this.d.baseGrabbables);
+    if (!this.active) return;
+    for (const p of this.list) {
+      if (p.isMe) continue;
+      g.push({ body: p.ape.body, mesh: p.ape.bodyMesh, home: SPAWN.clone() });
+      g.push(...p.doll.asProps());
+    }
+  }
+
+  private finish(now: number, monsterWon: boolean) {
+    this.monsterWon = monsterWon;
+    const alive = this.survivors.filter((p) => p.life !== 'dead');
+    const who = this.monster!.isMe ? '내가' : `${this.monster!.name}가`;
+    if (monsterWon) this.resultText = `몬스터 승리! ${who} 생존자를 모두 처치했어요.`;
+    else this.resultText = `생존자 승리! ${alive.length}명 살아남음 (${alive.map((p) => p.name).join(', ')})`;
+    this.setPhase('result', now, move.resultSeconds);
+    this.d.fx.horn(!monsterWon);
+  }
+
+  // ------------------------------------------------------------------ 잡기 · 놓기 · 죽음
+
+  /** 생존자를 잡음: 유인원 몸을 끄고 같은 자리에 인형을 켬 */
+  private toDoll(p: Participant) {
+    const t = p.ape.body.translation();
+    const v = p.ape.body.linvel();
+    const at = new THREE.Vector3(t.x, t.y + 0.02, t.z);
+    p.driver?.stop(performance.now());
+    p.ape.setActive(false);
+    if (!p.dollUsed) {
+      p.doll.setActive(true, at, v);
+      p.dollUsed = true;
+    } else {
+      p.doll.restand(at, v);
+    }
+    p.life = 'caught';
+    this.d.fx.caught(at);
+    if (p.isMe) this.say('잡혔다! 스스로는 못 빠져나가요… (말은 할 수 있음)', 3000);
+  }
+
+  /** 놓아준 생존자가 일어남 */
+  private getUp(p: Participant) {
+    const t = p.doll.torsoPos();
+    const lost = (n: 'armL' | 'armR' | 'legL' | 'legR') => !p.doll.parts[n].attached;
+    p.ape.armLost = { left: lost('armL'), right: lost('armR') };
+    const legs = (lost('legL') ? 1 : 0) + (lost('legR') ? 1 : 0);
+    p.ape.pushScale = Math.pow(move.legLostScale, legs);
+    p.doll.stow();
+    p.ape.setActive(true);
+    p.ape.respawn(new THREE.Vector3(t.x, Math.max(t.y, 0) + 0.65, t.z));
+    p.life = 'free';
+    p.goal = null;
+    p.nextThink = 0;
+    if (p.isMe) this.say('일어났다! 도망쳐!', 2000);
+  }
+
+  private onDeath(p: Participant, reason: string) {
+    if (!this.active || p.role !== 'survivor' || p.life === 'dead') return;
+    p.life = 'dead';
+    p.deathReason = reason;
+    this.say(p.isMe ? `죽었어요 (${reason}) — 몬스터 시점으로 관전` : `${p.name} 처치됨 (${reason})`, 2500);
+  }
+
+  /** 이 생존자의 인형 부위를 몬스터가 쥐고 있는지 */
+  private heldByMonster(p: Participant) {
+    const m = this.monster;
+    if (!m) return false;
+    const hands = [m.ape.hands.left, m.ape.hands.right];
+    if (hands.some((h) => h.hold === 'object' && p.doll.partOf(h.heldBody))) return true;
+    if (m.isMe) {
+      const w = this.d.weapons;
+      if (w.impaledPart?.owner === p.doll || w.clampedPart?.owner === p.doll) return true;
+    }
+    return false;
+  }
+
+  private say(text: string, ms: number) {
+    this.notice = text;
+    this.noticeUntil = performance.now() + ms;
+  }
+
+  // ------------------------------------------------------------------ 매 물리 단계
+
+  fixedUpdate(dt: number, now: number) {
+    if (!this.active) return;
+
+    // 단계 넘기기
+    if (now >= this.phaseEnd) {
+      if (this.phase === 'intro') this.setPhase('hide', now, move.hideSeconds);
+      else if (this.phase === 'hide') this.setPhase('hunt', now, move.roundSeconds);
+      else if (this.phase === 'hunt') this.finish(now, false);
+      else if (this.phase === 'result') {
+        this.newRound(now);
+        return;
+      }
+    }
+
+    // 소나 핑
+    if (this.phase === 'hunt' && now >= this.nextPingAt) {
+      this.nextPingAt = now + move.pingIntervalSec * 1000;
+      this.ping(now);
+    }
+
+    // 내가 몬스터: 손으로 생존자 몸을 쥐면 → 인형으로 바꾸고 그 손이 인형을 쥠
+    if (this.iAmMonster && this.phase === 'hunt') {
+      for (const side of ['left', 'right'] as Side[]) {
+        const h = this.d.me.hands[side];
+        if (h.hold !== 'object') continue;
+        const victim = this.list.find((p) => p.role === 'survivor' && p.life === 'free' && p.ape.body.handle === h.heldBody?.handle);
+        if (!victim) continue;
+        const grip = h.position;
+        h.release();
+        this.toDoll(victim);
+        h.grabNow(victim.doll.parts.torso.body, grip);
+      }
+    }
+    // 생존자가 아닌 유인원 몸은 손에서 놓음 (몬스터 몸은 못 끌고 다님)
+    for (const side of ['left', 'right'] as Side[]) {
+      const h = this.d.me.hands[side];
+      if (h.hold === 'object' && this.list.some((p) => p.role === 'monster' && !p.isMe && p.ape.body.handle === h.heldBody?.handle)) h.release();
+    }
+
+    // 생존자 상태: 잡힘 ↔ 쓰러짐 → 일어나기 / 맵 밖으로 떨어지면 죽음
+    for (const p of this.survivors) {
+      if (p.life === 'free') {
+        if (p.ape.body.translation().y < -10) this.onDeath(p, '떨어짐');
+        continue;
+      }
+      if (p.life === 'dead') continue;
+      if (p.doll.torsoPos().y < -10) {
+        this.onDeath(p, '떨어짐');
+        continue;
+      }
+      if (this.heldByMonster(p)) {
+        p.life = 'caught';
+        p.releasedAt = now;
+      } else {
+        if (p.life === 'caught') {
+          p.life = 'down';
+          p.releasedAt = now;
+        }
+        if (now - p.releasedAt >= move.getUpMs) this.getUp(p);
+      }
+    }
+
+    // AI
+    if (this.phase !== 'result') {
+      for (const p of this.list) {
+        if (p.isMe) continue;
+        if (p.role === 'monster') this.thinkMonster(p, now, dt);
+        else this.thinkSurvivor(p, now, dt);
+      }
+    }
+    for (const p of this.pool) p.ape.fixedUpdate(dt, now);
+
+    // 승패: 생존자 전원 처치 → 몬스터 승리
+    if (this.phase === 'hunt' && this.aliveCount === 0) this.finish(now, true);
+  }
+
+  private ping(now: number) {
+    this.d.fx.ping();
+    this.pingSpots = this.survivors.filter((p) => p.life !== 'dead').map((p) => ({ p, at: this.posOf(p) }));
+    this.pingShowUntil = now + move.pingShowSec * 1000;
+    // AI 생존자: 핑에 걸리면 가끔 자리를 옮김
+    for (const s of this.pingSpots) if (!s.p.isMe && s.p.life === 'free' && Math.random() < 0.5) s.p.goal = this.pickHideSpot(s.p);
+    if (this.monster && !this.monster.isMe) {
+      // AI 몬스터: 핑 위치 중 가장 가까운 곳으로
+      const m = this.posOf(this.monster);
+      const near = this.pingSpots.slice().sort((a, b) => a.at.distanceTo(m) - b.at.distanceTo(m))[0];
+      if (near && !this.aiHold) this.monster.lastSeen = near.at.clone();
+    }
+  }
+
+  /** 참가자의 지금 위치 (유인원 몸 또는 인형 몸통) */
+  posOf(p: Participant) {
+    if (p.ape.active) {
+      const t = p.ape.body.translation();
+      return new THREE.Vector3(t.x, t.y, t.z);
+    }
+    return p.doll.torsoPos();
+  }
+
+  /** a가 b를 볼 수 있는지 (거리 + 벽에 안 가려짐) */
+  private canSee(a: Participant, b: Participant, range = move.aiSightRange) {
+    const from = this.posOf(a).add(new THREE.Vector3(0, 0.45, 0));
+    const to = this.posOf(b).add(new THREE.Vector3(0, 0.2, 0));
+    const dir = to.clone().sub(from);
+    const dist = dir.length();
+    if (dist > range) return false;
+    if (dist < 0.01) return true;
+    dir.divideScalar(dist);
+    const ray = new RAPIER.Ray(from, dir);
+    const hit = this.d.world.castRay(ray, dist, true, undefined, QUERY_NO_HANDS, undefined, a.ape.body, (c) => {
+      const body = c.parent();
+      if (!body) return true;
+      // 다른 유인원·인형 몸은 시야를 안 막음 (벽·상자만 막음)
+      if (this.list.some((q) => q.ape.body.handle === body.handle)) return false;
+      if (this.list.some((q) => q.doll.partOf(body))) return false;
+      return true;
+    });
+    return !hit || hit.timeOfImpact >= dist - 0.3;
+  }
+
+  /** 두 점 사이가 벽에 막혔는지 (눈높이) */
+  private blocked(from: THREE.Vector3, to: THREE.Vector3) {
+    const dir = to.clone().sub(from);
+    const dist = dir.length();
+    if (dist < 0.01) return false;
+    dir.divideScalar(dist);
+    const ray = new RAPIER.Ray(from, dir);
+    const hit = this.d.world.castRay(ray, dist, true, undefined, QUERY_NO_HANDS, undefined, undefined, (c) => {
+      const b = c.parent();
+      return !b || b.isFixed();
+    });
+    return !!hit;
+  }
+
+  /** 바닥 높이의 빈 자리인지 (상자 위·안이 아님) */
+  private floorAt(x: number, z: number) {
+    const ray = new RAPIER.Ray({ x, y: 9, z }, { x: 0, y: -1, z: 0 });
+    const hit = this.d.world.castRay(ray, 12, true, undefined, QUERY_NO_HANDS, undefined, undefined, (c) => {
+      const b = c.parent();
+      return !b || b.isFixed();
+    });
+    return !!hit && 9 - hit.timeOfImpact < 0.15;
+  }
+
+  private randomFloorPoint() {
+    for (let i = 0; i < 20; i++) {
+      const x = (Math.random() * 2 - 1) * BOUND;
+      const z = (Math.random() * 2 - 1) * BOUND;
+      if (this.floorAt(x, z)) return new THREE.Vector3(x, 0.6, z);
+    }
+    return new THREE.Vector3(0, 0.6, 0);
+  }
+
+  /** AI 생존자 숨을 곳: 몬스터 쪽에서 가려지고, 멀고, 다른 AI와 겹치지 않는 바닥 */
+  private pickHideSpot(p: Participant) {
+    const m = this.monster ? this.posOf(this.monster) : MONSTER_SPAWN;
+    const eye = m.clone().add(new THREE.Vector3(0, 0.45, 0));
+    const others = this.list.filter((q) => q !== p && q.goal).map((q) => q.goal!);
+    let best = this.randomFloorPoint();
+    let bestScore = -1e9;
+    for (let i = 0; i < 28; i++) {
+      const c = this.randomFloorPoint();
+      let score = c.distanceTo(m) + Math.random() * 6;
+      if (this.blocked(eye, c.clone().setY(0.9))) score += 18;
+      for (const o of others) if (o.distanceTo(c) < 4) score -= 10;
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ AI 생존자
+
+  private thinkSurvivor(p: Participant, now: number, dt: number) {
+    const drv = p.driver!;
+    if (p.life !== 'free') return;
+    if (this.phase === 'intro') {
+      drv.stop(now);
+      return;
+    }
+    const m = this.monster!;
+    const mePos = this.posOf(p);
+    // 몬스터가 가까이 보이면 도망
+    if (this.phase === 'hunt' && now >= p.nextThink) {
+      p.nextThink = now + 350 + Math.random() * 200;
+      const mPos = this.posOf(m);
+      const near = mPos.distanceTo(mePos) < move.aiFleeRange && this.canSee(p, m, move.aiFleeRange);
+      if (near) {
+        p.fleeing = true;
+        p.goal = this.fleePoint(mePos, mPos);
+      } else if (p.fleeing) {
+        // 따돌렸으면 새로 숨을 곳으로
+        p.fleeing = false;
+        p.goal = this.pickHideSpot(p);
+      }
+    }
+    if (p.goal) {
+      const arrived = drv.steer(p.goal, now, dt, move.aiSurvivorPushMs, 1.0);
+      if (arrived) {
+        p.goal = null;
+        // 숨은 자리에서 몬스터 반대쪽을 봄
+        const away = mePos.clone().sub(this.posOf(m));
+        if (away.lengthSq() > 0.01) drv.face(away);
+      }
+    } else {
+      drv.stop(now);
+    }
+  }
+
+  /** 도망칠 곳: 여러 방향 중 몬스터에서 가장 멀어지고 벽에 안 막힌 곳 */
+  private fleePoint(from: THREE.Vector3, monster: THREE.Vector3) {
+    let best: THREE.Vector3 | null = null;
+    let bestScore = -1e9;
+    const eye = from.clone().setY(0.9);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const c = new THREE.Vector3(from.x + Math.cos(a) * 7, 0.6, from.z + Math.sin(a) * 7);
+      c.x = THREE.MathUtils.clamp(c.x, -BOUND, BOUND);
+      c.z = THREE.MathUtils.clamp(c.z, -BOUND, BOUND);
+      let score = c.distanceTo(monster) * 2 - c.distanceTo(from) * 0.3;
+      if (this.blocked(eye, c.clone().setY(0.9))) score -= 12;
+      // 몬스터를 지나쳐 가는 방향은 피함
+      const toC = c.clone().sub(from).normalize();
+      const toM = monster.clone().sub(from).normalize();
+      score -= Math.max(0, toC.dot(toM)) * 10;
+      score += Math.random() * 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best!;
+  }
+
+  // ------------------------------------------------------------------ AI 몬스터
+
+  private thinkMonster(m: Participant, now: number, dt: number) {
+    const drv = m.driver!;
+    if (this.phase !== 'hunt') {
+      drv.stop(now);
+      // 숨는 시간: 생존자 쪽을 보고 기다림
+      drv.face(SPAWN.clone().sub(this.posOf(m)));
+      return;
+    }
+    const mPos = this.posOf(m);
+
+    // 잡고 있는 중: 멈춰서 앞에 들고 있다가 처치
+    if (this.aiHold) {
+      drv.stop(now);
+      const h = this.aiHold;
+      const fwd = m.ape.forward(new THREE.Vector3());
+      h.hand.setTarget(mPos.clone().addScaledVector(fwd, 0.75).add(new THREE.Vector3(0, 0.35, 0)));
+      if (h.killAt && now >= h.killAt) {
+        h.killAt = 0;
+        this.aiKill(h.victim);
+        h.dropAt = now + 700;
+      }
+      // 놓친 경우(부위가 떨어져 나가 손에 부위만 남은 것 포함)나 처치 후 잠시 뒤 → 놓고 다시 사냥
+      const lost = h.hand.hold !== 'object' || h.victim.life === 'free';
+      if (lost || (h.dropAt && now >= h.dropAt)) this.releaseAiHold();
+      return;
+    }
+
+    // 목표: 보이는 가장 가까운 생존자 (쓰러진 인형 포함)
+    let target: Participant | null = null;
+    let td = 1e9;
+    for (const s of this.survivors) {
+      if (s.life === 'dead' || s.life === 'caught') continue;
+      const d = this.posOf(s).distanceTo(mPos);
+      if (d < td && this.canSee(m, s)) {
+        td = d;
+        target = s;
+      }
+    }
+    if (target) {
+      m.lastSeen = this.posOf(target);
+      m.goal = null;
+      if (td <= move.aiCatchRange) {
+        this.aiCatch(m, target, now);
+        return;
+      }
+      drv.steer(this.posOf(target), now, dt, move.aiMonsterPushMs, 0.3);
+      return;
+    }
+    // 못 보면: 마지막으로 본 곳 / 핑 위치 → 무작위 순찰
+    if (m.lastSeen) {
+      if (drv.steer(m.lastSeen, now, dt, move.aiMonsterPushMs, 1.2)) m.lastSeen = null;
+      return;
+    }
+    if (!m.goal || now >= m.nextThink) {
+      m.goal = this.randomFloorPoint();
+      m.nextThink = now + 9000;
+    }
+    if (drv.steer(m.goal, now, dt, move.aiMonsterPushMs, 1.2)) m.goal = null;
+  }
+
+  private aiCatch(m: Participant, s: Participant, now: number) {
+    if (s.life === 'free') this.toDoll(s);
+    s.life = 'caught';
+    s.releasedAt = now;
+    const hand = m.ape.hands.left;
+    if (hand.mode !== 'touch') hand.enterTouch(m.ape.visualHand('left'));
+    const torso = s.doll.parts.torso;
+    const tp = s.doll.torsoPos();
+    // 몸통 겉면 (몬스터 쪽)을 쥠
+    const toM = this.posOf(m).sub(tp).setY(0);
+    if (toM.lengthSq() < 1e-4) toM.set(0, 0, 1);
+    const grip = tp.clone().addScaledVector(toM.normalize(), 0.22);
+    hand.grabNow(torso.body, grip);
+    this.aiHold = { victim: s, hand, killAt: now + move.aiKillDelayMs, dropAt: 0 };
+    m.lastSeen = null;
+  }
+
+  /** AI 몬스터 처치: 무기 종류대로 (식칼=목 절단, 망치=머리 파손, 창·집게=몸통 파손) */
+  private aiKill(s: Participant) {
+    if (s.life === 'dead') return;
+    const doll = s.doll;
+    let part: Part;
+    if (this.aiWeaponKind === 'cleaver' && doll.parts.head.attached) {
+      part = doll.parts.head;
+      doll.detach(part, 'cut');
+    } else if (this.aiWeaponKind === 'hammer' && doll.parts.head.attached) {
+      part = doll.parts.head;
+      doll.damage(part, doll.maxHp('head') * 2);
+    } else {
+      part = doll.parts.torso;
+      doll.damage(part, doll.maxHp('torso') * 2);
+    }
+    const pt = part.body.translation();
+    const at = new THREE.Vector3(pt.x, pt.y, pt.z);
+    const near = s.isMe || this.d.me.active ? 1 : 0.6;
+    this.d.fx.strike(at, true, near);
+    part.flashUntil = performance.now() + 180;
+    this.swingUntil = performance.now() + 250;
+  }
+
+  private releaseAiHold() {
+    if (!this.aiHold) return;
+    this.aiHold.hand.exitTouch();
+    this.aiHold = null;
+  }
+
+  // ------------------------------------------------------------------ 화면
+
+  /** 매 프레임: AI 유인원·무기·핑 표시 */
+  render(dt: number, now: number) {
+    for (const p of this.pool) p.ape.render(dt, now);
+
+    // AI 몬스터 무기 (오른손에 듦)
+    const m = this.monster;
+    const showAiWeapon = this.active && !!m && !m.isMe && m.ape.active && this.phase !== 'intro';
+    if (showAiWeapon && (!this.aiWeapon || this.aiWeapon.userData.kind !== this.aiWeaponKind)) {
+      if (this.aiWeapon) this.d.scene.remove(this.aiWeapon);
+      this.aiWeapon = buildWeaponMesh(this.aiWeaponKind);
+      this.aiWeapon.userData.kind = this.aiWeaponKind;
+      this.d.scene.add(this.aiWeapon);
+    }
+    if (this.aiWeapon) {
+      this.aiWeapon.visible = showAiWeapon;
+      if (showAiWeapon) {
+        const hand = m!.ape.visualHand('right');
+        this.aiWeapon.position.copy(hand);
+        const fwd = m!.ape.forward(new THREE.Vector3());
+        // 평소엔 위로 세워 듦, 처치하는 순간엔 앞으로 내려침
+        const swing = now < this.swingUntil ? 1 : 0;
+        const tip = new THREE.Vector3(0, 1, 0).lerp(fwd, 0.35 + swing * 0.6).normalize();
+        this.aiWeapon.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip);
+      }
+    }
+
+    // 소나 핑 표시: 몬스터만 (pingToAll이면 모두). 서서히 사라짐
+    const canSeePing = this.iAmMonster || move.pingToAll >= 1;
+    const left = (this.pingShowUntil - now) / Math.max(1, move.pingShowSec * 1000);
+    this.pingMarks.forEach((mark, i) => {
+      const s = this.pingSpots[i];
+      mark.visible = this.active && canSeePing && left > 0 && !!s && !s.p.isMe;
+      if (!mark.visible) return;
+      mark.position.copy(s!.at).setY(0);
+      (mark.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.min(1, left * 2);
+    });
+  }
+
+  /** 카메라가 따라갈 곳: 잡혀 있으면 내 인형, 죽었으면 몬스터 (관전), 아니면 null (내 몸) */
+  cameraTarget(): { pos: THREE.Vector3; body: RAPIER.RigidBody; facing?: number } | null {
+    if (!this.active) return null;
+    const me = this.meP;
+    if (me.role === 'survivor' && me.life === 'dead' && this.monster) {
+      // 관전: 몬스터 뒤에서 몬스터가 보는 쪽을 봄
+      return { pos: this.posOf(this.monster), body: this.monster.ape.body, facing: this.monster.ape.facing };
+    }
+    if (me.life === 'caught' || me.life === 'down' || me.life === 'dead') {
+      return { pos: me.doll.torsoPos(), body: me.doll.parts.torso.body };
+    }
+    return null;
+  }
+
+  /** HUD에 보여 줄 인형: 내가 잡혔으면 내 인형, 내가 몬스터로 쥐고 있으면 그 인형 */
+  focusDoll(): Ragdoll | null {
+    if (!this.active) return null;
+    if (this.meP.life !== 'free') return this.meP.doll;
+    if (this.iAmMonster) {
+      for (const side of ['left', 'right'] as Side[]) {
+        const h = this.d.me.hands[side];
+        const p = this.list.find((q) => q.doll.partOf(h.heldBody));
+        if (p) return p.doll;
+      }
+      const w = this.d.weapons;
+      return w.impaledPart?.owner ?? w.clampedPart?.owner ?? null;
+    }
+    return null;
+  }
+
+  /** 판 그만하기 (연습장으로). AI 수 변경은 다음 판(newRound)에서 반영됨 */
+  stop() {
+    this.releaseAiHold();
+    this.phase = 'idle';
+    this.monster = null;
+    for (const p of this.pool) p.ape.setActive(false);
+    for (const p of [this.meP, ...this.pool]) p.doll.setActive(false);
+    const me = this.d.me;
+    me.frozen = false;
+    me.armLost = { left: false, right: false };
+    me.pushScale = 1;
+    me.setMonsterLook(false);
+    if (!me.active) me.setActive(true);
+    this.updateGrabbables();
+  }
+}

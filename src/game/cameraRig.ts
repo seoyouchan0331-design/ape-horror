@@ -15,7 +15,8 @@ export class CameraRig {
   private pivot = new THREE.Vector3();
   private first = true;
 
-  constructor(private world: RAPIER.World, private exclude: RAPIER.RigidBody) {}
+  /** exclude = 카메라 광선이 무시할 몸 (보통 내 몸, 관전 중이면 보고 있는 몸) */
+  constructor(private world: RAPIER.World, public exclude: RAPIER.RigidBody) {}
 
   /** 카메라가 보는 수평 앞 방향 */
   forward(out = new THREE.Vector3()) {

@@ -59,6 +59,10 @@ export class Player {
   pushScale = 1;
   /** 꺼져 있으면 물리·화면에서 빠짐 (잡혀서 인형이 된 동안) */
   active = true;
+  /** 얼어 있음: Q/E로 못 움직임 (판 소개 중, 숨는 시간의 몬스터) */
+  frozen = false;
+  /** 몸통 모양 (손으로 쥘 때 강조 표시용) */
+  bodyMesh!: THREE.Mesh;
   private looks: { mat: THREE.MeshStandardMaterial; color: number }[] = [];
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
@@ -137,6 +141,7 @@ export class Player {
     const mat = (color: number) => new THREE.MeshStandardMaterial({ color, flatShading: true });
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(RADIUS * 0.95, HALF * 2, 3, 7), mat(APE.mid));
     torso.position.y = -0.05;
+    this.bodyMesh = torso;
     const belly = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.42, 0.1), mat(APE.skin));
     belly.position.set(0, -0.05, RADIUS * 0.85);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.38), mat(APE.dark));
@@ -174,7 +179,7 @@ export class Player {
   pressArm(side: Side, now: number) {
     const arm = this.arms[side];
     const other = this.arms[side === 'left' ? 'right' : 'left'];
-    if (arm.held || !this.active) return;
+    if (arm.held || !this.active || this.frozen) return;
     arm.held = true;
     if (this.armLost[side]) {
       this.fx.whiff();
@@ -421,6 +426,7 @@ export class Player {
   // ------------------------------------------------------------------ 매 물리 단계
 
   fixedUpdate(dt: number, now: number) {
+    if (!this.active) return;
     const pos = this.body.translation();
     let v = this.body.linvel();
 
@@ -601,6 +607,8 @@ export class Player {
       arm.armMesh.scale.set(1, len, 1);
       arm.handMesh.position.copy(arm.hand);
       arm.handMesh.quaternion.copy(this.root.quaternion);
+      // 잃은 팔은 안 보임
+      arm.armMesh.visible = arm.handMesh.visible = !this.armLost[arm.side];
     }
   }
 }

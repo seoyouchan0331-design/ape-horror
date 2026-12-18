@@ -86,6 +86,8 @@ export class Ragdoll {
   deathReason = '';
   /** 꺼져 있으면 물리·화면에서 빠짐 (생존자가 잡히기 전에는 꺼 둠) */
   active = true;
+  /** 다시 일어난 생존자: 붙은 부위를 치워 둔 상태 (stow) */
+  stowed = false;
   private home: THREE.Vector3;
   private byCollider = new Map<number, Part>();
   /** 리셋 후 지난 시간 (ms) */
@@ -188,10 +190,11 @@ export class Ragdoll {
 
   /** 처음 상태로: 모든 부위 붙이고 내구도 채우고 서 있는 자세로 */
   reset(at = this.home) {
-    const torso = this.parts.torso;
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       const s = SHAPES[name];
+      p.body.setEnabled(this.active);
+      p.mesh.visible = this.active;
       if (p.joint) this.world.removeImpulseJoint(p.joint, true);
       p.joint = null;
       p.body.setTranslation({ x: at.x + s.offset[0], y: at.y + s.offset[1], z: at.z + s.offset[2] }, true);
@@ -209,19 +212,58 @@ export class Ragdoll {
       p.mesh.scale.setScalar(1);
       p.mat.color.setHex(s.color);
     }
-    for (const name of PART_NAMES) {
-      const s = SHAPES[name];
-      if (!s.joint) continue;
-      const p = this.parts[name];
-      const a1 = { x: s.joint[0], y: s.joint[1], z: s.joint[2] };
-      const a2 = { x: s.joint[0] - s.offset[0], y: s.joint[1] - s.offset[1], z: s.joint[2] - s.offset[2] };
-      const j = this.world.createImpulseJoint(RAPIER.JointData.spherical(a1, a2), torso.body, p.body, true);
-      j.setContactsEnabled(false);
-      p.joint = j;
-    }
+    for (const name of PART_NAMES) this.makeJoint(this.parts[name]);
     this.dead = false;
     this.deathReason = '';
     this.sinceReset = 0;
+    this.stowed = false;
+  }
+
+  /** 부위를 몸통에 관절로 붙임 (몸통·이미 붙은 관절은 건너뜀) */
+  private makeJoint(p: Part) {
+    const s = SHAPES[p.name];
+    if (!s.joint || p.joint) return;
+    const a1 = { x: s.joint[0], y: s.joint[1], z: s.joint[2] };
+    const a2 = { x: s.joint[0] - s.offset[0], y: s.joint[1] - s.offset[1], z: s.joint[2] - s.offset[2] };
+    const j = this.world.createImpulseJoint(RAPIER.JointData.spherical(a1, a2), this.parts.torso.body, p.body, true);
+    j.setContactsEnabled(false);
+    p.joint = j;
+  }
+
+  /**
+   * 술래 판: 놓아준 생존자가 다시 일어날 때 — 아직 붙어 있는 부위만 치움 (유인원 몸이 대신함).
+   * 떨어진 부위(잃은 팔·다리)는 맵에 그대로 남음.
+   */
+  stow() {
+    for (const name of PART_NAMES) {
+      const p = this.parts[name];
+      if (!p.attached) continue;
+      if (p.joint) this.world.removeImpulseJoint(p.joint, true);
+      p.joint = null;
+      p.overMs = 0;
+      p.tension = 0;
+      p.body.setEnabled(false);
+      p.mesh.visible = false;
+    }
+    this.stowed = true;
+  }
+
+  /** stow()로 치운 인형을 at 위치에 서 있는 자세로 다시 꺼냄 (잃은 부위·내구도는 그대로) */
+  restand(at: THREE.Vector3, vel?: { x: number; y: number; z: number }) {
+    for (const name of PART_NAMES) {
+      const p = this.parts[name];
+      if (!p.attached) continue;
+      const s = SHAPES[name];
+      p.body.setEnabled(true);
+      p.mesh.visible = true;
+      p.body.setTranslation({ x: at.x + s.offset[0], y: at.y + s.offset[1], z: at.z + s.offset[2] }, true);
+      p.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+      p.body.setLinvel(vel ?? { x: 0, y: 0, z: 0 }, true);
+      p.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+    for (const name of PART_NAMES) if (this.parts[name].attached) this.makeJoint(this.parts[name]);
+    this.sinceReset = 0;
+    this.stowed = false;
   }
 
   partOf(body: RAPIER.RigidBody | null | undefined): Part | null {

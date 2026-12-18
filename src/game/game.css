@@ -189,3 +189,72 @@ html, body {
 #start-overlay .lobby .join input { min-width: 0; width: 130px; text-align: center; letter-spacing: 6px; text-transform: uppercase; background: #fff; color: #111; }
 #start-overlay .lobby .join button { min-width: 0; }
 #start-overlay .lobby button:disabled { opacity: 0.35; }
+#start-overlay .lobby button.sub { background: #13292a; color: #d8ece8; border: 1px solid #2f5a5a; font-weight: 400; font-size: 17px; }
+#hud-dummy[hidden] { display: none; }
+
+/* 술래 판 HUD (6단계) */
+#hud-round {
+  position: absolute;
+  z-index: 3;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  text-align: center;
+  background: rgba(6, 16, 17, 0.78);
+  border: 1px solid #24494a;
+  border-radius: 10px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+#hud-round[hidden], #rd-dark[hidden], #rd-center[hidden], #rd-notice[hidden] { display: none; }
+#hud-round .role { font-weight: 700; font-size: 15px; }
+#hud-round .role.monster { color: #ff6b5c; }
+#hud-round .role.survivor { color: #8ef0b4; }
+#hud-round .timer { font-size: 20px; color: #fff; font-variant-numeric: tabular-nums; }
+#hud-round .info { color: #9fc6c0; }
+#rd-dark {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #ff6b5c;
+  font-size: 22px;
+  line-height: 1.6;
+}
+#rd-dark b { font-size: 48px; color: #fff; }
+#rd-center {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 34%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  text-align: center;
+  font-size: 30px;
+  color: #fff;
+  text-shadow: 0 2px 8px #000;
+  max-width: 90vw;
+}
+#rd-center b { color: #ff6b5c; }
+#rd-center.win { color: #f2c94c; }
+#rd-center small { font-size: 16px; color: #9fc6c0; }
+#rd-notice {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: rgba(60, 10, 10, 0.8);
+  border: 1px solid #ff6b5c;
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-size: 16px;
+  color: #fff;
+}

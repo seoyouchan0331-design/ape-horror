@@ -187,7 +187,7 @@ export class HandController {
     let best: Prop | null = null;
     let bestD = Math.min(assistPx, holdD);
     for (const prop of this.props) {
-      if (this.isHeld(prop.body)) continue;
+      if (this.isHeld(prop.body) || !prop.body.isEnabled()) continue; // 꺼진 몸(치워 둔 인형 등)은 안 쥠
       const t = prop.body.translation();
       const c = new THREE.Vector3(t.x, t.y, t.z);
       if (!reachOk(c, 0.4)) continue;
