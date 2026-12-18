@@ -132,6 +132,11 @@ const DEFS: Record<WeaponKind, WeaponDef> = {
   },
 };
 
+/** 무기 모양만 만들기 (다른 플레이어 무기 그리기용) */
+export function buildWeaponMesh(kind: WeaponKind) {
+  return DEFS[kind].build().group;
+}
+
 interface Attach {
   part: Part;
   joint: RAPIER.ImpulseJoint;
@@ -200,6 +205,10 @@ export class WeaponSystem {
   }
   get hand(): Hand | null {
     return this.side ? this.player.hands[this.side] : null;
+  }
+  /** 무기가 향한 방향 (보내기용) */
+  get aimDir() {
+    return this.dir.clone();
   }
   get impaledPart() {
     return this.impaled?.part ?? null;

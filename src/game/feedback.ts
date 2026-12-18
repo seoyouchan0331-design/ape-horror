@@ -46,6 +46,11 @@ export class Feedback implements PlayerFeedback {
     void this.audio.resume();
   }
 
+  /** 음성 채팅이 같은 소리 장치를 씀 */
+  get audioContext() {
+    return this.audio;
+  }
+
   get audioRunning() {
     return this.audio?.state === 'running';
   }

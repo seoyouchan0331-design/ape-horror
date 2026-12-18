@@ -72,6 +72,10 @@ const defs = {
   playerMass: { label: '몸무게 (kg)', group: '손 (터치)', min: 5, max: 150, step: 1, def: 40 },
 
   // ---- 인형 (3단계, 기획서 6장) ----
+  netSendHz: { label: '내 위치를 1초에 몇 번 보낼지', group: '멀티', min: 5, max: 60, step: 1, def: 20 },
+  remoteSmooth: { label: '다른 사람 움직임을 따라가는 빠르기 (클수록 즉각, 작을수록 부드러움)', group: '멀티', min: 2, max: 40, step: 1, def: 14 },
+  voiceNear: { label: '음성: 이 거리(m) 안에서는 최대 음량', group: '멀티', min: 0, max: 20, step: 0.5, def: 3 },
+  voiceFar: { label: '음성: 이 거리(m) 밖에서는 안 들림', group: '멀티', min: 2, max: 80, step: 1, def: 22 },
   dummyMass: { label: '인형 전체 무게 (kg) — 리셋하면 적용', group: '인형', min: 5, max: 150, step: 1, def: 35 },
   jointBreakHead: { label: '목 관절 분리 한계 (N)', group: '인형', min: 50, max: 3000, step: 25, def: 550 },
   jointBreakArm: { label: '어깨 관절 분리 한계 (N)', group: '인형', min: 50, max: 3000, step: 25, def: 550 },

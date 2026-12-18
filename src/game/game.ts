@@ -13,12 +13,13 @@ import { buildProps, syncProps } from './props';
 import { HandController } from './handController';
 import { Ragdoll, PART_NAMES, PART_LABEL } from './ragdoll';
 import { WeaponSystem } from './weapons';
+import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 
 const FIXED_DT = 1 / 60;
 /** 더미 인형 처음 위치 (몸통 중심) — 시작 위치 오른쪽 앞 */
 const DUMMY_HOME = new THREE.Vector3(2.6, 0.62, 8.2);
 
-/** 1~4단계: 오프라인 1인 이동 + 손 조작 + 부위 분리 인형 + 무기 프로토타입 */
+/** 1~5단계: 이동 + 손 조작 + 부위 분리 인형 + 무기 + 온라인 멀티(P2P) 프로토타입 */
 export async function startGame(app: HTMLElement) {
   app.innerHTML = `
     <div id="view"></div>
@@ -31,7 +32,8 @@ export async function startGame(app: HTMLElement) {
         <span id="stagger"></span>
       </div>
       조작 손: <b id="st-hand">오른손</b> · <b id="st-hold">비어 있음</b><br/>
-      무기: <b id="st-weapon">식칼</b> <span id="st-weapon-state"></span>
+      무기: <b id="st-weapon">식칼</b> <span id="st-weapon-state"></span><br/>
+      방: <b id="st-room">혼자 하기</b> <span id="st-net"></span>
     </div>
     <div id="hud-dummy" class="hud">
       <div class="dummy-title">더미 인형 <span id="dummy-dead"></span></div>
@@ -47,14 +49,20 @@ export async function startGame(app: HTMLElement) {
       무기: <b>R</b> 꺼내기/넣기 · <b>T</b> 종류 바꾸기 · <b>화면 아무 데나 누르고 움직이기</b> = 무기가 그만큼 움직임 (앞에 인형이 있으면 앞뒤 거리는 자동으로 맞춰짐) · <b>빠르게 휘두르면 강타 한방</b> · <b>더블탭</b> 꽂힌/물린 부위 빼기
     </div>
     <div id="buttons">
+      <button id="btn-mic" hidden>🎤 마이크 끄기</button>
       <button id="btn-respawn">처음 위치로</button>
       <button id="btn-dummy">인형 리셋</button>
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
-      <h1>4단계 · 무기 테스트</h1>
-      <p><b>R</b>로 무기를 꺼내고, 화면을 누른 채 움직이면 무기가 손가락을 따라 움직여요. 오른쪽 앞의 더미 인형을 향해 <b>빠르게 휘둘러</b> 보세요. <b>T</b>로 무기를 바꿀 수 있어요 (식칼·창·망치·집게).<br/>
-      한 손으로 팔을 쥐고 → <b>Shift</b> → 다른 손으로 몸통을 쥐고 → 반대로 끌면 팔이 뜯어집니다.</p>
+      <h1>5단계 · 온라인 멀티 테스트</h1>
+      <p>방을 만들면 4글자 <b>방 코드</b>가 생겨요. 친구는 같은 주소로 들어와서 그 코드를 넣으면 같이 놀 수 있어요.<br/>
+      가까이 있으면 목소리가 크게, 멀어지면 작게 들려요 (마이크 허락 필요).</p>
+      <div class="lobby" id="lobby" hidden>
+        <button id="btn-solo">혼자 하기</button>
+        <button id="btn-host">방 만들기</button>
+        <div class="join"><input id="room-code" maxlength="4" placeholder="방 코드" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button id="btn-join">들어가기</button></div>
+      </div>
       <div class="tap" id="start-tap">불러오는 중…</div>
     </div>
   `;
@@ -145,15 +153,59 @@ export async function startGame(app: HTMLElement) {
   // ---- 버튼 / 시작 화면 ----
   const tuning = createTuningPanel(app);
   $('btn-tune').onclick = () => tuning.toggle();
-  $('btn-respawn').onclick = () => player.respawn(SPAWN);
+  // 내 시작 위치 (멀티에서는 사람마다 조금씩 다른 자리 → 겹쳐서 안 보이는 일 방지)
+  const mySpawn = SPAWN.clone();
+  $('btn-respawn').onclick = () => player.respawn(mySpawn);
   $('btn-dummy').onclick = resetDummy;
+  // ---- 시작 화면: 혼자 하기 / 방 만들기 / 코드로 들어가기 ----
+  const net = new Multiplayer(scene, world, player, weapons!, fx);
   const overlay = $('start-overlay');
-  $('start-tap').textContent = '탭해서 시작';
-  overlay.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
+  const codeInput = $('room-code') as HTMLInputElement;
+  const urlRoom = cleanRoomCode(new URLSearchParams(location.search).get('room') ?? '');
+  if (urlRoom) codeInput.value = urlRoom;
+  $('start-tap').textContent = '고르세요';
+  $('lobby').hidden = false;
+  // https가 아닌 주소(예: http://192.168...:5173)에서는 멀티 연결·마이크가 브라우저에서 막힘 → 바른 주소 안내
+  if (!window.isSecureContext) {
+    const good = `https://${location.hostname}:5174`;
+    for (const id of ['btn-host', 'btn-join']) ($(id) as HTMLButtonElement).disabled = true;
+    $('start-tap').innerHTML = `이 주소로는 멀티가 안 돼요 (https 아님).<br/>주소창에 <b>${good}</b> 를 그대로 쳐서 들어오세요.<br/>PC에서 <b>npm run dev:https</b> 가 켜져 있어야 해요.`;
+  }
+  // 오버레이를 누른 것이 게임 화면으로 새지 않게
+  overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
+  codeInput.addEventListener('input', () => (codeInput.value = cleanRoomCode(codeInput.value)));
+  const begin = (mode: 'solo' | 'host' | 'join') => {
+    let code = '';
+    if (mode === 'join') {
+      code = cleanRoomCode(codeInput.value);
+      if (code.length !== 4) {
+        $('start-tap').textContent = '방 코드 4글자를 넣어 주세요';
+        codeInput.focus();
+        return;
+      }
+    }
     fx.unlockAudio();
     overlay.remove();
+    if (mode === 'solo') return;
+    if (mode === 'host') code = makeRoomCode();
+    history.replaceState(null, '', `?room=${code}`); // 이 주소를 보내면 친구 화면에 코드가 미리 채워짐
+    if (mode === 'join') {
+      // 호스트 옆(좌우)에 섬: 서로 시작하자마자 화면에 보이게 (뒤에 서면 카메라에 안 잡힘)
+      const side = Math.random() < 0.5 ? -1 : 1;
+      mySpawn.set(SPAWN.x + side * (1.6 + Math.random() * 1.4), SPAWN.y, SPAWN.z - Math.random() * 0.8);
+      player.respawn(mySpawn);
+    }
+    void net.start(code, mode === 'host');
+    $('btn-mic').hidden = false;
+  };
+  $('btn-solo').onclick = () => begin('solo');
+  $('btn-host').onclick = () => begin('host');
+  $('btn-join').onclick = () => begin('join');
+  codeInput.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // 코드 칠 때 Q/E 등 게임 키로 안 넘어가게
+    if (e.key === 'Enter') begin('join');
   });
+  $('btn-mic').onclick = () => net.toggleMic();
 
   // ---- HUD ----
   const comboEl = $('st-combo');
@@ -208,6 +260,11 @@ export async function startGame(app: HTMLElement) {
       ? `· ${wp.side === 'right' ? '오른손' : '왼손'}에 듦${wp.impaledPart ? ' · 꽂힘: ' + PART_LABEL[wp.impaledPart.name] : ''}${wp.clampedPart ? ' · 물음: ' + PART_LABEL[wp.clampedPart.name] : ''}`
       : '(R로 꺼내기, T로 바꾸기)';
 
+    // 멀티
+    $('st-room').textContent = net.online ? `${net.code}${net.isHost ? ' (호스트)' : ''}` : '혼자 하기';
+    $('st-net').textContent = net.online ? `· ${net.status}${net.micError ? ' · ' + net.micError : ''}` : '';
+    $('btn-mic').textContent = net.micOn ? '🎤 마이크 끄기' : '🔇 마이크 켜기';
+
     // 더미 인형 상태: 부위별 내구도 막대 + 관절에 걸린 힘
     $('dummy-dead').textContent = ragdoll.dead ? `· 사망 (${ragdoll.deathReason})` : '';
     for (const name of PART_NAMES) {
@@ -239,11 +296,12 @@ export async function startGame(app: HTMLElement) {
   const squeezeBar = squeezeEl.firstElementChild as HTMLElement;
 
   // 개발 중 테스트용: 브라우저 콘솔에서 게임 상태를 볼 수 있게 (배포 빌드에는 포함 안 됨)
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, fixedStep: (n: number) => fixedStep(n), THREE } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, props, rig, hands, ragdoll, world, weapons, net, fixedStep: (n: number) => fixedStep(n), THREE } });
 
   /** 물리 한 단계 (1/60초) */
   function fixedStep(now: number) {
     weapons!.fixedUpdate(FIXED_DT);
+    net.fixedUpdate();
     player.fixedUpdate(FIXED_DT, now);
     ragdoll.fixedUpdate(FIXED_DT, handList);
     world.step(events);
@@ -297,7 +355,7 @@ export async function startGame(app: HTMLElement) {
       }
     }
 
-    if (player.body.translation().y < -10) player.respawn(SPAWN);
+    if (player.body.translation().y < -10) player.respawn(mySpawn);
     if (ragdoll.parts.torso.body.translation().y < -10) resetDummy();
 
     fx.update(dt);
@@ -305,6 +363,7 @@ export async function startGame(app: HTMLElement) {
     hands.update();
     ragdoll.render(handList); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀
     weapons!.render();
+    net.update(dt);
     player.render(dt, now);
     const p = player.body.translation();
     const lv = player.body.linvel();
