@@ -847,15 +847,20 @@ export class WeaponSystem {
     if (fastest < move.slashMinSpeed * 0.5) this.strokeCut = false;
     if (fastest < move.slashMinSpeed) return; // 살살 움직이면 아무 일 없음
 
-    // 2) 식칼: 날이 세게 지나가면 가장 가까운 관절 절단
+    // 2) 식칼: 날이 세게 지나가면 자름 (한 번 휘두를 때 하나)
+    //    - 날이 관절 바로 근처를 지나가면 관절에서 깔끔하게 절단
+    //    - 아니면 날이 지나간 면(궤적)을 따라 그 부위를 두 조각으로 자름 (사용자 요청 2026-12-18)
     if (def.cuts && !this.strokeCut) {
       const strength = speedAt(len) / this.strongSpeed;
       if (strength >= move.cutStrength) {
-        const blade = sweep(def.bladeFrom, len);
+        const hits = touching(def.bladeFrom, len);
+        const hit = hits[0];
         let best: Part | null = null;
-        let bestD = move.slashRadius;
+        let bestD = hit ? move.sliceJointSnap : move.slashRadius;
+        const blade = sweep(def.bladeFrom, len);
         for (const p of parts) {
           if (!p.attached || p.name === 'torso' || !this.canHit(p)) continue;
+          if (hit && p.owner !== hit.p.owner) continue;
           const jp = p.owner.jointPoint(p);
           for (const x of blade) {
             const d = x.q.distanceTo(jp);
@@ -870,8 +875,25 @@ export class WeaponSystem {
           const jp = best.owner.jointPoint(best);
           best.owner.detach(best, 'cut');
           this.feel(best, jp, true, strength);
-          this.markHit(best, `베기: ${best.name} 절단`, true);
+          this.markHit(best, `베기: ${best.name} 관절 절단`, true);
           return;
+        }
+        if (hit) {
+          // 칼이 지나간 면: 날 방향(손잡이→끝)과 휘두른 방향을 둘 다 품는 평면
+          const bladeDir = now[1].clone().sub(now[0]).normalize();
+          const swing = at(now, hit.u).sub(at(prev, hit.u));
+          swing.addScaledVector(bladeDir, -swing.dot(bladeDir));
+          const n = new THREE.Vector3().crossVectors(bladeDir, swing);
+          if (n.lengthSq() > 1e-8) {
+            const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n.normalize(), hit.q);
+            const swingV = swing.clone().divideScalar(dt);
+            if (hit.p.owner.slice(hit.p, plane, swingV)) {
+              this.strokeCut = true;
+              this.feel(hit.p, hit.q, true, strength);
+              this.markHit(hit.p, `베기: ${hit.p.name} 궤적대로 자름`, true);
+              return;
+            }
+          }
         }
       }
     }

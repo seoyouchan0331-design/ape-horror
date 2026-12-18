@@ -5,6 +5,8 @@ import type { Hand } from './hand';
 import type { Prop } from './props';
 import { gore } from './gore';
 import { abilities } from './abilities';
+import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
+import { boxPoints, hullVolume, splitConvex } from './slice';
 
 /**
  * 부위 분리 인형 (기획서 6.1~6.2, 개발 3단계).
@@ -73,6 +75,16 @@ export interface Part {
   flashUntil: number;
   /** 망치로 산산조각남: 부위가 사라지고 조각만 남음 */
   pulverized: boolean;
+  /** 지금 모양 (부위 기준 꼭짓점). 식칼로 잘리면 볼록 다면체가 됨 */
+  shape: THREE.Vector3[];
+  /** 잘린 면들 (부위 기준, 법선 쪽이 남은 쪽) — 판정용 */
+  cuts: THREE.Plane[];
+}
+
+/** 식칼로 잘려 떨어져 나간 조각 (부위가 아님: 판정 없이 굴러다님) */
+export interface Chunk {
+  body: RAPIER.RigidBody;
+  mesh: THREE.Mesh;
 }
 
 export interface RagdollEvents {
@@ -96,6 +108,8 @@ export class Ragdoll {
   breakScale = 1;
   private home: THREE.Vector3;
   private byCollider = new Map<number, Part>();
+  /** 잘려 나간 조각들 */
+  readonly chunks: Chunk[] = [];
   /** 리셋 후 지난 시간 (ms) */
   private sinceReset = 0;
   private stepNo = 0;
@@ -124,7 +138,7 @@ export class Ragdoll {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), mat);
       this.decorate(name, mesh);
       scene.add(mesh);
-      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0, pulverized: false };
+      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0, pulverized: false, shape: boxPoints(s.size), cuts: [] };
       this.byCollider.set(collider.handle, parts[name]);
     }
     this.parts = parts;
@@ -169,7 +183,8 @@ export class Ragdoll {
     const r = p.body.rotation();
     const local = point.clone().sub(v3(t)).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w).invert());
     const h = this.halfSize(p.name);
-    return Math.abs(local.x) <= h.x + margin && Math.abs(local.y) <= h.y + margin && Math.abs(local.z) <= h.z + margin;
+    if (!(Math.abs(local.x) <= h.x + margin && Math.abs(local.y) <= h.y + margin && Math.abs(local.z) <= h.z + margin)) return false;
+    return p.cuts.every((c) => c.distanceToPoint(local) >= -margin); // 잘려 나간 쪽은 없음
   }
 
   /** 인형 켜기/끄기. 켤 때 at 위치에 서 있는 자세로 새로 만들고 vel 속도를 줌 */
@@ -180,7 +195,10 @@ export class Ragdoll {
       p.body.setEnabled(on);
       p.mesh.visible = on;
     }
-    if (!on) return;
+    if (!on) {
+      this.clearChunks();
+      return;
+    }
     this.reset(at ?? this.home);
     if (vel) for (const name of PART_NAMES) this.parts[name].body.setLinvel(vel, true);
   }
@@ -198,6 +216,7 @@ export class Ragdoll {
   reset(at = this.home) {
     gore()?.clearDoll(this);
     abilities()?.unpinDoll(this);
+    this.clearChunks();
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       const s = SHAPES[name];
@@ -212,6 +231,7 @@ export class Ragdoll {
       p.collider.setMass(Math.max(0.1, move.dummyMass * s.massShare));
       // 충격 이벤트는 피해가 날 만한 세기부터만 받음 (쓸데없는 이벤트 줄이기)
       p.collider.setContactForceEventThreshold(Math.max(1, move.impactMinSpeed * p.collider.mass() * 60 * 0.5));
+      if (p.cuts.length) this.restoreShape(p);
       p.hp = this.maxHp(name);
       p.destroyed = false;
       p.pulverized = false;
@@ -354,6 +374,130 @@ export class Ragdoll {
     if (p.name !== 'torso') this.detach(p, 'destroyed'); // 부서진 머리·팔·다리는 떨어져 나감
   }
 
+  // ------------------------------------------------------------------ 식칼: 궤적대로 자르기
+
+  /** 부위 충돌 모양 바꾸기 (점 = 부위 기준) */
+  private setCollider(p: Part, desc: RAPIER.ColliderDesc, massFrac: number) {
+    this.byCollider.delete(p.collider.handle);
+    this.world.removeCollider(p.collider, false);
+    const c = this.world.createCollider(
+      desc.setFriction(0.8).setRestitution(0.05).setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS),
+      p.body,
+    );
+    c.setMass(Math.max(0.05, move.dummyMass * SHAPES[p.name].massShare * massFrac));
+    c.setContactForceEventThreshold(Math.max(1, move.impactMinSpeed * c.mass() * 60 * 0.5));
+    p.collider = c;
+    this.byCollider.set(c.handle, p);
+  }
+
+  /** 잘린 부위를 처음 상자로 */
+  private restoreShape(p: Part) {
+    const s = SHAPES[p.name];
+    p.cuts = [];
+    p.shape = boxPoints(s.size);
+    this.setCollider(p, RAPIER.ColliderDesc.cuboid(s.size[0] / 2, s.size[1] / 2, s.size[2] / 2), 1);
+    p.mesh.geometry.dispose();
+    p.mesh.geometry = new THREE.BoxGeometry(...s.size);
+    for (const c of p.mesh.children) c.visible = true;
+  }
+
+  private clearChunks() {
+    for (const c of this.chunks) {
+      this.world.removeRigidBody(c.body);
+      c.mesh.removeFromParent();
+      c.mesh.geometry.dispose();
+    }
+    this.chunks.length = 0;
+  }
+
+  /**
+   * 식칼로 부위를 칼이 지나간 면(planeWorld)을 따라 자름. 관절 쪽(몸통은 큰 쪽)이 부위로 남고 나머지는 조각이 되어 떨어짐.
+   * 머리를 크게 자르면 죽음, 몸통을 크게 자르면 죽음, 몸통의 잘려 나간 쪽에 붙어 있던 부위는 떨어져 나감.
+   * 너무 얇게 스치면 자르지 않음 (false).
+   */
+  slice(p: Part, planeWorld: THREE.Plane, swing: THREE.Vector3) {
+    if (p.destroyed || p.pulverized || !p.body.isEnabled()) return false;
+    const t = p.body.translation();
+    const r = p.body.rotation();
+    const q = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const toLocal = new THREE.Matrix4().compose(v3(t), q, new THREE.Vector3(1, 1, 1)).invert();
+    const plane = planeWorld.clone().applyMatrix4(toLocal);
+    const split = splitConvex(p.shape, plane);
+    if (!split) return false;
+    const s = SHAPES[p.name];
+    const full = s.size[0] * s.size[1] * s.size[2];
+    const vf = hullVolume(split.front) / full;
+    const vb = hullVolume(split.back) / full;
+    if (Math.min(vf, vb) < 0.05) return false; // 얇게 스침
+    // 남길 쪽: 팔·다리·머리는 관절이 있는 쪽, 몸통은 큰 쪽
+    let keepFront: boolean;
+    if (p.name === 'torso') keepFront = vf >= vb;
+    else keepFront = plane.distanceToPoint(this.jointLocal(p).part) >= 0;
+    const keepPts = keepFront ? split.front : split.back;
+    const offPts = keepFront ? split.back : split.front;
+    const nKeep = keepFront ? plane.normal.clone() : plane.normal.clone().negate();
+    const keepPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(nKeep, split.capCenter);
+    const offFrac = keepFront ? vb : vf;
+    const keepFrac = keepFront ? vf : vb;
+
+    // 1) 남는 부위: 새 모양
+    p.shape = keepPts;
+    p.cuts.push(keepPlane);
+    const hullArr = (pts: THREE.Vector3[]) => new Float32Array(pts.flatMap((v) => [v.x, v.y, v.z]));
+    const desc = RAPIER.ColliderDesc.convexHull(hullArr(keepPts));
+    if (desc) this.setCollider(p, desc, keepFrac);
+    p.mesh.geometry.dispose();
+    p.mesh.geometry = new ConvexGeometry(keepPts);
+
+    // 2) 떨어진 조각: 같은 자리·같은 방향에서 시작, 칼 휘두른 쪽 + 잘린 면 바깥쪽으로 밀려남
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(t.x, t.y, t.z).setRotation(r).setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.5),
+    );
+    const cdesc = RAPIER.ColliderDesc.convexHull(hullArr(offPts));
+    if (cdesc) {
+      const c = this.world.createCollider(cdesc.setFriction(0.8).setRestitution(0.05), body);
+      c.setMass(Math.max(0.05, move.dummyMass * s.massShare * offFrac));
+    }
+    const lv = p.body.linvel();
+    const out = nKeep.clone().negate().applyQuaternion(q);
+    body.setLinvel({ x: lv.x + out.x * 1.2 + swing.x * 0.35, y: lv.y + out.y * 1.2 + swing.y * 0.35 + 0.5, z: lv.z + out.z * 1.2 + swing.z * 0.35 }, true);
+    body.setAngvel({ x: (Math.random() - 0.5) * 6, y: (Math.random() - 0.5) * 6, z: (Math.random() - 0.5) * 6 }, true);
+    const mesh = new THREE.Mesh(new ConvexGeometry(offPts), p.mat.clone());
+    // 장식(얼굴·배·손발)은 그 중심이 있는 쪽으로
+    for (const c of [...p.mesh.children]) {
+      if (c.userData.gore || !c.visible) continue;
+      if (keepPlane.distanceToPoint(c.position) < 0) {
+        c.visible = false;
+        const cc = c.clone();
+        cc.visible = true;
+        mesh.add(cc);
+      }
+    }
+    mesh.position.set(t.x, t.y, t.z);
+    mesh.quaternion.copy(q);
+    p.mesh.parent?.add(mesh);
+    this.chunks.push({ body, mesh });
+    if (this.chunks.length > 24) {
+      const old = this.chunks.shift()!;
+      this.world.removeRigidBody(old.body);
+      old.mesh.removeFromParent();
+    }
+    gore()?.sliced(p, mesh, split.cap, split.capCenter, nKeep);
+
+    // 3) 결과: 죽음 / 몸통 쪽 부위 떨어짐
+    if (p.name === 'torso') {
+      for (const n of PART_NAMES) {
+        const o = this.parts[n];
+        if (n === 'torso' || !o.attached) continue;
+        if (keepPlane.distanceToPoint(new THREE.Vector3(...SHAPES[n].joint!)) < 0) this.detach(o, 'cut');
+      }
+      if (offFrac >= 0.35) this.die('몸통 절단');
+    } else if (p.name === 'head' && offFrac >= 0.3) this.die('머리 절단');
+    // 잘린 만큼 내구도도 줄어듦
+    p.hp = Math.max(1, p.hp * keepFrac);
+    return true;
+  }
+
   /** 산산조각 (망치 강타): 부위를 없애고 (조각은 gore.ts가 뿌림), 몸통이면 나머지 부위도 다 떨어짐 */
   pulverize(p: Part) {
     if (p.pulverized) return;
@@ -437,6 +581,12 @@ export class Ragdoll {
   /** 화면: 물리 위치를 메시에 복사, 내구도에 따라 색이 어두워지고, 파손되면 찌그러짐 */
   render(hands: Hand[]) {
     if (!this.active) return;
+    for (const c of this.chunks) {
+      const t = c.body.translation();
+      const r = c.body.rotation();
+      c.mesh.position.set(t.x, t.y, t.z);
+      c.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+    }
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       const t = p.body.translation();

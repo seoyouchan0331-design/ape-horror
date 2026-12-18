@@ -1,3 +1,4 @@
+import { capGeometry } from './slice';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
@@ -882,6 +883,73 @@ export class Gore {
     this.gibs_([['flesh', 3], ['bone', 1]], at, 2.5);
     this.fx.squish(at, 1);
     this.screenSplat(at, 0.9);
+  }
+
+  /**
+   * 식칼로 궤적대로 잘림 (ragdoll.slice): 남은 부위와 떨어진 조각 양쪽에 잘린 면(살·지방·뼈) + 피.
+   * cap = 잘린 면 다각형, center = 그 중심, nKeep = 남은 쪽 방향 (모두 부위 기준 좌표, 조각도 같은 기준에서 시작).
+   */
+  sliced(p: Part, chunk: THREE.Object3D, cap: THREE.Vector3[], center: THREE.Vector3, nKeep: THREE.Vector3) {
+    const out = nKeep.clone().negate(); // 남은 부위의 잘린 면이 바라보는 쪽
+    // 잘린 면 크기 → 뼈 굵기
+    let r = 0;
+    for (const v of cap) r += v.distanceTo(center);
+    r /= cap.length;
+    const face = (n: THREE.Vector3) => {
+      const g = this.tag(new THREE.Group());
+      const fat = new THREE.Mesh(capGeometry(cap.map((v) => v.clone().addScaledVector(n, 0.002)), center.clone().addScaledVector(n, 0.002), n), MAT.fat);
+      g.add(fat);
+      // 살: 가장자리 지방층 안쪽으로 조금 작게
+      const inner = cap.map((v) => v.clone().lerp(center, 0.12).addScaledVector(n, 0.004));
+      g.add(new THREE.Mesh(capGeometry(inner, center.clone().addScaledVector(n, 0.004), n), MAT.muscle));
+      const kind = p.name;
+      if (kind === 'torso') {
+        // 몸통 단면: 척추 + 어두운 몸속 + 장기 덩어리
+        const cav = cap.map((v) => v.clone().lerp(center, 0.4).addScaledVector(n, 0.006));
+        g.add(new THREE.Mesh(capGeometry(cav, center.clone().addScaledVector(n, 0.006), n), MAT.cavity));
+        for (const [m, k] of [[MAT.gut, 0.06], [MAT.liver, 0.05], [MAT.lung, 0.055]] as const) {
+          const o = new THREE.Mesh(GEO.flesh, m);
+          o.scale.setScalar(k / 0.04);
+          o.position.copy(center).add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(r * 0.3)).addScaledVector(n, 0.012);
+          g.add(o);
+        }
+      }
+      // 뼈 (단면에 보이는 하얀 원 + 골수)
+      const boneR = kind === 'torso' ? r * 0.16 : r * 0.3;
+      const bone = new THREE.Mesh(new THREE.CylinderGeometry(boneR, boneR, 0.016, 9), MAT.bone);
+      const marrow = new THREE.Mesh(new THREE.CylinderGeometry(boneR * 0.5, boneR * 0.5, 0.02, 8), MAT.marrow);
+      const at = center.clone().addScaledVector(n, 0.008);
+      if (kind === 'torso') at.z -= r * 0.4; // 척추는 등 쪽
+      this.place(bone, at, n);
+      this.place(marrow, at, n);
+      g.add(bone, marrow);
+      return g;
+    };
+    const a = face(out);
+    p.mesh.add(a);
+    this.addBleeder(a, p, p.name === 'torso' ? 1.4 : 1.0, move.goreBleedSec * 0.8);
+    const b = face(nKeep.clone());
+    chunk.add(b);
+    // 조각도 피를 흘림 (조각은 부위가 아니라서, 보이는지 확인용으로 조각 모양과 인형만 넘김)
+    this.addBleeder(b, { mesh: chunk, owner: p.owner } as unknown as Part, 0.7, move.goreBleedSec * 0.5);
+    const t = p.body.translation();
+    const rq = p.body.rotation();
+    const q = new THREE.Quaternion(rq.x, rq.y, rq.z, rq.w);
+    const w = center.clone().applyQuaternion(q).add(tmp.set(t.x, t.y, t.z));
+    const wn = out.clone().applyQuaternion(q);
+    this.burst(w, 70, 3.5, wn, 0.9);
+    this.burst(w.clone(), 50, 3, wn.clone().negate(), 0.9);
+    if (p.name === 'torso') {
+      // 배가 갈리면 창자가 쏟아짐
+      const anchor = this.tag(new THREE.Object3D());
+      anchor.position.copy(center);
+      p.mesh.add(anchor);
+      this.addRope(anchor, p, wn, 18);
+      this.gibs_([['gut', 2], ['liver', 1], ['flesh', 4], ['rib', 2]], w, 3, wn);
+      this.pool(w, 0.9);
+    } else this.gibs_([['flesh', 2], ['bone', 1]], w, 2.5, wn);
+    this.fx.squish(w, 1.2);
+    this.screenSplat(w, 0.9);
   }
 
   /** 부위 파손 (내구도 0): 머리는 터지고, 몸통은 배가 갈라짐 */
