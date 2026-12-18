@@ -48,6 +48,8 @@ const SKIN = 0xd4a27c;
 const BROKEN = 0x3b3633;
 
 export interface Part {
+  /** 이 부위가 속한 인형 (여러 인형이 있을 때 무기 판정용) */
+  owner: Ragdoll;
   name: PartName;
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
@@ -82,6 +84,8 @@ export class Ragdoll {
   readonly parts: Record<PartName, Part>;
   dead = false;
   deathReason = '';
+  /** 꺼져 있으면 물리·화면에서 빠짐 (생존자가 잡히기 전에는 꺼 둠) */
+  active = true;
   private home: THREE.Vector3;
   private byCollider = new Map<number, Part>();
   /** 리셋 후 지난 시간 (ms) */
@@ -112,7 +116,7 @@ export class Ragdoll {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), mat);
       this.decorate(name, mesh);
       scene.add(mesh);
-      parts[name] = { name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0 };
+      parts[name] = { owner: this, name, body, collider, mesh, mat, hp: 1, attached: false, destroyed: false, joint: null, overMs: 0, tension: 0, prevVel: new THREE.Vector3(), hitStep: -1, flashUntil: 0 };
       this.byCollider.set(collider.handle, parts[name]);
     }
     this.parts = parts;
@@ -158,6 +162,23 @@ export class Ragdoll {
     const local = point.clone().sub(v3(t)).applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w).invert());
     const h = this.halfSize(p.name);
     return Math.abs(local.x) <= h.x + margin && Math.abs(local.y) <= h.y + margin && Math.abs(local.z) <= h.z + margin;
+  }
+
+  /** 인형 켜기/끄기. 켤 때 at 위치에 서 있는 자세로 새로 만들고 vel 속도를 줌 */
+  setActive(on: boolean, at?: THREE.Vector3, vel?: { x: number; y: number; z: number }) {
+    this.active = on;
+    for (const name of PART_NAMES) {
+      const p = this.parts[name];
+      p.body.setEnabled(on);
+      p.mesh.visible = on;
+    }
+    if (!on) return;
+    this.reset(at ?? this.home);
+    if (vel) for (const name of PART_NAMES) this.parts[name].body.setLinvel(vel, true);
+  }
+
+  torsoPos() {
+    return v3(this.parts.torso.body.translation());
   }
 
   maxHp(name: PartName) {
@@ -279,6 +300,7 @@ export class Ragdoll {
 
   /** 물리 한 단계마다: 손이 당기는 힘으로 관절 판정, 쥐어짜기 피해 */
   fixedUpdate(dt: number, hands: Hand[]) {
+    if (!this.active) return;
     this.sinceReset += dt * 1000;
     this.stepNo++;
     for (const name of PART_NAMES) this.parts[name].prevVel.copy(v3(this.parts[name].body.linvel()));
@@ -326,6 +348,7 @@ export class Ragdoll {
 
   /** 벽·바닥 충돌 충격 (Rapier 접촉 힘 이벤트) */
   onContactForce(p: Part) {
+    if (!this.active) return;
     if (p.hitStep === this.stepNo || this.sinceReset < move.dummyGraceMs) return;
     // 충격 세기 = 이번 단계에 부위 속도가 확 바뀐 양 (m/s).
     // 접촉 힘 자체는 바닥에 눌리거나 끌려갈 때도 크게 나오므로 쓰지 않음 → 끌고 다니는 정도론 안 다침
@@ -340,6 +363,7 @@ export class Ragdoll {
 
   /** 화면: 물리 위치를 메시에 복사, 내구도에 따라 색이 어두워지고, 파손되면 찌그러짐 */
   render(hands: Hand[]) {
+    if (!this.active) return;
     for (const name of PART_NAMES) {
       const p = this.parts[name];
       const t = p.body.translation();

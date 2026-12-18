@@ -122,7 +122,7 @@ export async function startGame(app: HTMLElement) {
   const hands = new HandController(world, rig.camera, player, grabbables, handholds, fx, touch, scene);
   hands.throwGroup = (b) => ragdoll.connectedBodies(b);
   // 무기 (4단계): R 꺼내기/넣기, T 종류 바꾸기. 무기를 든 동안 손가락은 무기 직접 조종
-  weapons = new WeaponSystem(world, scene, rig.camera, player, ragdoll, fx);
+  weapons = new WeaponSystem(world, scene, rig.camera, player, () => [ragdoll], fx);
   hands.captured = () => weapons!.side !== null; // 무기를 들면 손가락은 무기 조종
   touch.onGesture((g) => {
     if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);

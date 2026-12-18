@@ -132,6 +132,16 @@ export class Hand {
     this.collider.setCollisionGroups(HAND_GHOST_GROUPS); // 끄면(setEnabled) 질량이 0이 돼서 손이 안 움직임
   }
 
+  /** 바로 쥠 (AI·잡기 전환용): 손을 그 자리로 옮기고 즉시 붙임 */
+  grabNow(body: RAPIER.RigidBody, point: THREE.Vector3) {
+    if (this.mode !== 'touch') return;
+    this.release();
+    this.cancelPending();
+    this.body.setTranslation({ x: point.x, y: point.y, z: point.z }, true);
+    this.requestGrab(body, point);
+    if (this.pending) this.attach();
+  }
+
   cancelPending() {
     if (this.pending && this.mode === 'touch') this.collider.setCollisionGroups(HAND_GROUPS);
     this.pending = null;

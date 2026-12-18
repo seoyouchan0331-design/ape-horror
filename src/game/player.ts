@@ -53,6 +53,13 @@ export class Player {
   lastPressTime = -1e9;
   readonly root = new THREE.Group();
   private arms: Record<Side, Arm>;
+  /** 잃은 팔: 그쪽 팔로는 못 밂 (기획서 4장 · 6.2) */
+  armLost: Record<Side, boolean> = { left: false, right: false };
+  /** 미는 힘 배율: 다리를 잃으면 줄고, 몬스터 AI는 조금 큼 */
+  pushScale = 1;
+  /** 꺼져 있으면 물리·화면에서 빠짐 (잡혀서 인형이 된 동안) */
+  active = true;
+  private looks: { mat: THREE.MeshStandardMaterial; color: number }[] = [];
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
   grounded = false;
@@ -167,8 +174,12 @@ export class Player {
   pressArm(side: Side, now: number) {
     const arm = this.arms[side];
     const other = this.arms[side === 'left' ? 'right' : 'left'];
-    if (arm.held) return;
+    if (arm.held || !this.active) return;
     arm.held = true;
+    if (this.armLost[side]) {
+      this.fx.whiff();
+      return;
+    }
     if (other.held) this.chargeStart = now; // 두 손 같이 누름 → 점프 모으기 시작
 
     this.lastPressSide = side;
@@ -195,7 +206,7 @@ export class Player {
     const wall = this.rayHit(tmpV.set(pos.x, pos.y + 0.15, pos.z), wallDir, RADIUS + move.wallReach);
     if (wall && Math.abs(wall.normal.y) < 0.5) {
       this.plant(arm, 'wall', wall.point, wall.normal);
-      const scale = this.rhythm(side, now) * this.holdScale(side);
+      const scale = this.rhythm(side, now) * this.holdScale(side) * this.pushScale;
       this.wallPush(wall.point, wall.normal, dir, scale);
       this.fx.plant(wall.point, 'wall', scale);
       return;
@@ -207,7 +218,7 @@ export class Player {
       const ground = this.rayHit(reach, tmpV2.set(0, -1, 0), 1.2);
       const point = ground ? ground.point : new THREE.Vector3(pos.x, pos.y - HALF - RADIUS, pos.z);
       this.plant(arm, 'ground', point, ground ? ground.normal : UP.clone());
-      const scale = this.rhythm(side, now) * this.holdScale(side);
+      const scale = this.rhythm(side, now) * this.holdScale(side) * this.pushScale;
       this.groundPush(dir, scale);
       this.fx.plant(point, 'ground', scale);
       return;
@@ -306,7 +317,7 @@ export class Player {
     const h = new THREE.Vector3(v.x, 0, v.z);
     const before = h.length();
     h.addScaledVector(dir, move.pushImpulse * scale);
-    const cap = move.maxGroundSpeed * this.multiplier;
+    const cap = move.maxGroundSpeed * this.multiplier * Math.max(1, this.pushScale);
     const after = h.length();
     // 최고 속도를 넘으면 더 빨라지지는 않게 (원래 속도가 더 빨랐으면 그 속도는 유지)
     if (after > cap && after > before) h.setLength(Math.max(cap, before));
@@ -489,6 +500,41 @@ export class Player {
     }
   }
 
+  /** 켜기/끄기: 끄면 몸 충돌·화면에서 사라짐 (그동안은 인형이 대신함) */
+  setActive(on: boolean) {
+    this.active = on;
+    this.body.setEnabled(on);
+    this.root.visible = on;
+    for (const a of Object.values(this.arms)) {
+      a.armMesh.visible = on;
+      a.handMesh.visible = on;
+      a.held = false;
+      a.planted = false;
+    }
+    if (!on) for (const h of Object.values(this.hands)) h.exitTouch();
+  }
+
+  /** 몬스터 모습: 붉은 털 + 조금 더 큼 (기획서 7장 [가설]) */
+  setMonsterLook(on: boolean, scale = 1.25) {
+    if (!this.looks.length) {
+      const mats = new Set<THREE.MeshStandardMaterial>();
+      this.root.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        if (m instanceof THREE.MeshStandardMaterial) mats.add(m);
+      });
+      for (const a of Object.values(this.arms)) {
+        mats.add(a.armMesh.material as THREE.MeshStandardMaterial);
+        mats.add(a.handMesh.material as THREE.MeshStandardMaterial);
+      }
+      this.looks = [...mats].map((mat) => ({ mat, color: mat.color.getHex() }));
+    }
+    for (const l of this.looks) {
+      l.mat.color.setHex(l.color);
+      if (on) l.mat.color.lerp(new THREE.Color(0x8a1010), 0.55);
+    }
+    this.root.scale.setScalar(on ? scale : 1);
+  }
+
   respawn(p: THREE.Vector3) {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -512,6 +558,7 @@ export class Player {
   }
 
   render(dt: number, now: number) {
+    if (!this.active) return;
     const p = this.body.translation();
     this.root.position.set(p.x, p.y, p.z);
     this.root.rotation.set(0, this.facing, 0);

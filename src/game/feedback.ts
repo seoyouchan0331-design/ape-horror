@@ -178,6 +178,25 @@ export class Feedback implements PlayerFeedback {
     }
   }
 
+  // ---- 술래 판 (6단계) ----
+  /** 소나 핑: 맵 전체에 울리는 "핑" */
+  ping() {
+    this.tone(1400, 1350, 0.35, 0.18);
+    setTimeout(() => this.tone(1400, 1300, 0.5, 0.1), 180);
+  }
+
+  /** 판 시작 / 사냥 시작 알림 */
+  horn(high: boolean) {
+    this.tone(high ? 220 : 110, high ? 200 : 90, 0.7, 0.25);
+  }
+
+  /** 누가 잡힘 */
+  caught(point: THREE.Vector3) {
+    this.tone(300, 90, 0.25, 0.25);
+    this.noiseHit(500, 0.15, 0.3);
+    this.spawnDust(point, 8);
+  }
+
   blocked() {
     this.tone(140, 120, 0.08, move.thumpVolume * 0.25);
   }

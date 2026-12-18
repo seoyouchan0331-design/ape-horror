@@ -5,7 +5,7 @@ import type { Gesture } from '../input/touch';
 import type { Player, Side } from './player';
 import type { Feedback } from './feedback';
 import type { Hand } from './hand';
-import type { Ragdoll, Part, PartName } from './ragdoll';
+import type { Ragdoll, Part } from './ragdoll';
 
 /**
  * 무기 (기획서 3.5, 6.4, 개발 4단계). 몬스터 전용이지만 4단계는 오프라인이라 플레이어가 대신 써 봄.
@@ -174,7 +174,7 @@ export class WeaponSystem {
   private prevHead: THREE.Vector3 | null = null;
   /** 무기 머리 속도 (m/s, HUD·테스트용) */
   headSpeed = 0;
-  private lastHitAt = new Map<PartName, { at: number; strong: boolean }>();
+  private lastHitAt = new Map<Part, { at: number; strong: boolean }>();
   private clock = 0;
   private lastSwoosh = -1e9;
   /** 이번 한 번의 휘두름에서 이미 관절을 잘랐는지 — 한 번에 하나만 자름 (멈추거나 손 떼면 초기화) */
@@ -185,7 +185,7 @@ export class WeaponSystem {
     scene: THREE.Scene,
     private camera: THREE.PerspectiveCamera,
     private player: Player,
-    private ragdoll: Ragdoll,
+    private ragdolls: () => Ragdoll[],
     private fx: Feedback,
   ) {
     this.meshes = {} as typeof this.meshes;
@@ -195,6 +195,13 @@ export class WeaponSystem {
       scene.add(m.group);
       this.meshes[k] = m;
     }
+  }
+
+  /** 지금 판정 대상인 모든 인형 부위 */
+  private allParts(): Part[] {
+    return this.ragdolls()
+      .filter((r) => r.active)
+      .flatMap((r) => Object.values(r.parts));
   }
 
   get def() {
@@ -367,7 +374,7 @@ export class WeaponSystem {
     const maxD = move.armReach + this.def.headAt + 0.3;
     let best: number | null = null;
     let bestLat = move.weaponLockRange;
-    for (const p of Object.values(this.ragdoll.parts)) {
+    for (const p of this.allParts()) {
       if (p === this.impaled?.part || p === this.clamped?.part) continue;
       const c = v3(p.body.translation());
       const d = c.clone().sub(sh);
@@ -400,7 +407,7 @@ export class WeaponSystem {
     this.clock += dt * 1000;
     h.driven = true;
 
-    if (this.clamped) this.ragdoll.damage(this.clamped.part, move.clawDamage * dt);
+    if (this.clamped) this.clamped.part.owner.damage(this.clamped.part, move.clawDamage * dt);
 
     // 1) 무기 머리 목표: 손가락(u, v) + 자동 깊이(w)
     const sh = this.shoulder();
@@ -467,17 +474,17 @@ export class WeaponSystem {
   /** 방금 맞은 부위는 잠깐 안 맞음. 단, 약하게 스친 직후의 강타는 들어감 (휘두르기 시작에 살짝 닿는 경우) */
   private canHit(p: Part) {
     if (p === this.impaled?.part || p === this.clamped?.part) return false;
-    const last = this.lastHitAt.get(p.name);
+    const last = this.lastHitAt.get(p);
     return !last || !last.strong || this.clock - last.at >= move.hitCooldownMs;
   }
 
   private cooling(p: Part) {
-    const last = this.lastHitAt.get(p.name);
+    const last = this.lastHitAt.get(p);
     return !!last && this.clock - last.at < move.hitCooldownMs;
   }
 
   private markHit(p: Part, what: string, strong = false) {
-    this.lastHitAt.set(p.name, { at: this.clock, strong });
+    this.lastHitAt.set(p, { at: this.clock, strong });
     this.lastEvent = what;
     this.events.push(what);
   }
@@ -486,8 +493,8 @@ export class WeaponSystem {
   private strike(p: Part, strength: number, base: number, what: string, at: THREE.Vector3) {
     const strong = strength >= 1;
     if (!strong && this.cooling(p)) return; // 약한 타격은 잠깐 간격을 둠
-    const dmg = strong ? this.ragdoll.maxHp(p.name) * 2 : base * strength;
-    this.ragdoll.damage(p, dmg);
+    const dmg = strong ? p.owner.maxHp(p.name) * 2 : base * strength;
+    p.owner.damage(p, dmg);
     this.feel(p, at, strong, strength);
     this.markHit(p, `${what}: ${p.name} ${strong ? '한방' : Math.round(dmg)}`, strong);
   }
@@ -508,7 +515,7 @@ export class WeaponSystem {
    */
   private judge(prev: Seg, now: Seg, dt: number) {
     const def = this.def;
-    const parts = Object.values(this.ragdoll.parts);
+    const parts = this.allParts();
     const len = def.length;
     const grip = this.grip;
     // 무기의 손잡이 기준 거리 u(m) 지점: 지난 위치 / 지금 위치
@@ -536,7 +543,7 @@ export class WeaponSystem {
       const pts = sweep(a0, a1);
       for (const p of parts) {
         if (!this.canHit(p)) continue;
-        const hit = pts.find((x) => this.ragdoll.containsPoint(p, x.q, 0.03));
+        const hit = pts.find((x) => p.owner.containsPoint(p, x.q, 0.03));
         if (hit) out.push({ p, ...hit });
       }
       return out;
@@ -554,7 +561,7 @@ export class WeaponSystem {
       if (t) {
         const strength = speedAt(len) / move.strongHitSpeed;
         const strong = strength >= 1;
-        this.ragdoll.damage(t.p, strong ? this.ragdoll.maxHp(t.p.name) * 2 : move.stabDamage);
+        t.p.owner.damage(t.p, strong ? t.p.owner.maxHp(t.p.name) * 2 : move.stabDamage);
         this.fx.stab(t.q);
         this.impaled = { part: t.p, joint: this.attach(this.hand!, t.p, t.q) };
         this.feel(t.p, t.q, strong, strength);
@@ -575,7 +582,7 @@ export class WeaponSystem {
         let bestD = move.slashRadius;
         for (const p of parts) {
           if (!p.attached || p.name === 'torso' || !this.canHit(p)) continue;
-          const jp = this.ragdoll.jointPoint(p);
+          const jp = p.owner.jointPoint(p);
           for (const x of blade) {
             const d = x.q.distanceTo(jp);
             if (d < bestD) {
@@ -586,8 +593,8 @@ export class WeaponSystem {
         }
         if (best) {
           this.strokeCut = true;
-          const jp = this.ragdoll.jointPoint(best);
-          this.ragdoll.detach(best, 'cut');
+          const jp = best.owner.jointPoint(best);
+          best.owner.detach(best, 'cut');
           this.feel(best, jp, true, strength);
           this.markHit(best, `베기: ${best.name} 절단`, true);
           return;
