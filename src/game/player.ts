@@ -168,10 +168,11 @@ export class Player {
       o.position.set(x, y, z);
       ape.add(o);
     };
-    put('torso', 0, -0.02, 0);
-    put('head', 0, 0.46, 0.02);
-    put('legL', 0.13, -0.45, 0);
-    put('legR', -0.13, -0.45, 0);
+    // 인형 부위와 같은 배치 (ragdoll.ts SHAPES), 발바닥이 몸 바닥에 닿게 0.05 내림
+    put('torso', 0, -0.05, 0);
+    put('head', 0, 0.43, 0.02);
+    put('legL', 0.13, -0.48, 0);
+    put('legR', -0.13, -0.48, 0);
     const mon = new THREE.Group();
     if (m.monster.body) mon.add(cloneModel(m.monster.body).obj);
     this.root.add(ape, mon);
