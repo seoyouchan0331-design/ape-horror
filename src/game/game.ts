@@ -142,7 +142,7 @@ export async function startGame(app: HTMLElement) {
   const allHands = () => (round ? [...handList, ...round.aiHands] : handList);
   const rig = new CameraRig(world, player.body);
   const goreFx = new Gore(scene, world, rig.camera, fx);
-  const powers = new Abilities(world, fx); // 몬스터 능력 (벽에 박기 등)
+  const powers = new Abilities(world, scene, fx); // 몬스터 능력 (벽에 박기 등)
 
   const resize = () => {
     const w = window.innerWidth;
@@ -576,6 +576,7 @@ export async function startGame(app: HTMLElement) {
 
     fx.update(dt);
     goreFx.update(dt);
+    powers.update(dt);
     syncProps(props);
     hands.update();
     for (const d of allDolls()) d.render(allHands()); // hands.update의 찌그러짐 표시를 인형 쪽 표시로 덮어씀

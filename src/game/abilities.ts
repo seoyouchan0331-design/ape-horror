@@ -29,12 +29,51 @@ const v3 = (v: { x: number; y: number; z: number }) => new THREE.Vector3(v.x, v.
 export class Abilities {
   private pins: Pin[] = [];
   private clock = 0;
+  /** 충격파 고리 (바닥에 퍼지는 먼지 고리) */
+  private rings: { mesh: THREE.Mesh; t: number; r: number }[] = [];
+  private ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
 
   constructor(
     private world: RAPIER.World,
+    private scene: THREE.Scene,
     private fx: Feedback,
   ) {
     inst = this;
+  }
+
+  /** 충격파 보이기: at에서 radius까지 바닥을 따라 퍼지는 고리 2겹 + 먼지 + 큰 소리·흔들림 */
+  shockRing(at: THREE.Vector3, radius: number) {
+    for (const [delay, color] of [[0, 0xe8dcc0], [0.08, 0xffffff]] as const) {
+      const mesh = new THREE.Mesh(
+        this.ringGeo,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      mesh.position.set(at.x, at.y + 0.06, at.z);
+      mesh.scale.setScalar(0.01);
+      mesh.renderOrder = 5;
+      this.scene.add(mesh);
+      this.rings.push({ mesh, t: -delay, r: radius });
+    }
+    this.fx.slam(at, 2);
+    this.fx.crunchBig(at);
+  }
+
+  /** 매 프레임: 고리가 퍼지며 사라짐 */
+  update(dt: number) {
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const g = this.rings[i];
+      g.t += dt;
+      const k = Math.max(0, g.t) / 0.45;
+      if (k >= 1) {
+        this.scene.remove(g.mesh);
+        (g.mesh.material as THREE.Material).dispose();
+        this.rings.splice(i, 1);
+        continue;
+      }
+      const e = 1 - Math.pow(1 - k, 3);
+      g.mesh.scale.set(Math.max(0.01, g.r * e), 1, Math.max(0.01, g.r * e));
+      (g.mesh.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - k);
+    }
   }
 
   /** 창: 부위를 at(벽 바로 앞) 위치에 박아 고정 */

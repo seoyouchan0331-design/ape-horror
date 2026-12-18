@@ -104,6 +104,7 @@ export class Round {
   private aiWeaponKind: WeaponKind = 'cleaver';
   private swingUntil = 0;
   private aiSlamReady = 0;
+  private lastSlam = -1e9;
   /** 나에게 보여 줄 짧은 알림 */
   notice = '';
   noticeUntil = 0;
@@ -201,6 +202,7 @@ export class Round {
       death: (reason) => this.onDeath(p, reason),
     });
     p.doll.setActive(false);
+    ape.onLand = (fall) => this.landed(p, fall);
     return p;
   }
 
@@ -252,8 +254,17 @@ export class Round {
     w.extraTargets = () =>
       this.iAmMonster && this.phase === 'hunt' ? this.survivors.filter((p) => p.life === 'free').map((p) => this.posOf(p)) : [];
     w.beforeJudge = (prev, now, speed) => this.weaponVsRunners(prev, now, speed);
-    const practiceSlam = w.onSlam;
-    w.onSlam = (at) => (this.active ? this.shockwave(at) : practiceSlam(at));
+  }
+
+  /** 점프 후 착지: 분쇄자면 충격파 */
+  private landed(p: Participant, fall: number) {
+    if (!this.active || p !== this.monster || this.aiWeaponKind !== 'hammer' || this.phase !== 'hunt') return;
+    const now = performance.now();
+    if (fall < move.slamMinFall || now - this.lastSlam < move.hammerSlamCooldownMs) return;
+    this.lastSlam = now;
+    const t = p.ape.body.translation();
+    this.shockwave(new THREE.Vector3(t.x, p.ape.feetY, t.z));
+    if (p.isMe) this.say('쿵! 충격파', 900);
   }
 
   /** 이번 판 몬스터 종류 (= 무기 종류) */
@@ -265,13 +276,14 @@ export class Round {
   }
 
   /**
-   * 분쇄자 망치 내려찍기 충격파 (나·AI 똑같이): 반경 안의 달리는 생존자는 넘어져 인형이 되고,
+   * 분쇄자 착지 충격파 (나·AI 똑같이, 사용자 결정: 점프 후 착지하면 주변에 충격파): 반경 안의 달리는 생존자는 넘어져 인형이 되고,
    * 인형·물건은 바깥·위로 날아감.
    */
   private shockwave(at: THREE.Vector3) {
     if (this.phase !== 'hunt') return;
     const R = move.hammerSlamRadius;
     const now = performance.now();
+    abilities()?.shockRing(at, R);
     for (const p of this.survivors) {
       if (p.life !== 'free' || this.posOf(p).distanceTo(at) > R) continue;
       this.toDoll(p);
@@ -860,16 +872,15 @@ export class Round {
     if (target) {
       m.lastSeen = this.posOf(target);
       m.goal = null;
-      // 분쇄자: 가까이 오면 바닥을 내려찍어 넘어뜨림
-      if (this.aiWeaponKind === 'hammer' && target.life === 'free' && td <= move.aiSlamRange && now >= this.aiSlamReady) {
-        this.aiSlamReady = now + move.hammerSlamCooldownMs * 1.6;
-        this.swingUntil = now + 300;
-        const fwd = m.ape.forward(new THREE.Vector3());
-        const at = mPos.clone().addScaledVector(fwd, 1.2 * m.ape.size);
-        at.y = m.ape.feetY;
-        this.d.fx.slam(at, 1.5);
-        this.d.fx.crunchBig(at);
-        this.shockwave(at);
+      // 분쇄자: 가까이 오면 생존자 쪽으로 뛰어올라 착지 충격파 (착지는 onLand에서)
+      if (this.aiWeaponKind === 'hammer' && target.life === 'free' && td <= move.aiSlamRange && td > 1.5 && m.ape.grounded && now >= this.aiSlamReady) {
+        this.aiSlamReady = now + Math.max(move.hammerSlamCooldownMs, 1000) * 2.2;
+        const to = this.posOf(target).sub(mPos).setY(0);
+        drv.face(to);
+        m.ape.setMoveDir(to.normalize());
+        m.ape.forceJump(0.75);
+        this.swingUntil = now + 500;
+        return;
       }
       const reach = move.aiCatchRange + (m.ape.size - 1) * RADIUS + (this.aiWeaponKind === 'spear' ? move.skewerReach : 0);
       if (td <= reach) {

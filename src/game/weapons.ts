@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { gore } from './gore';
-import { abilities, pushOut } from './abilities';
+import { abilities } from './abilities';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import type { Gesture } from '../input/touch';
@@ -250,6 +250,8 @@ export type Seg = [THREE.Vector3, THREE.Vector3];
 
 const v3 = (v: { x: number; y: number; z: number }) => new THREE.Vector3(v.x, v.y, v.z);
 const UP = new THREE.Vector3(0, 1, 0);
+/** 창 찌르기 한 번 걸리는 시간 (초) */
+const JAB_SEC = 0.2;
 
 export class WeaponSystem {
   kind: WeaponKind = 'cleaver';
@@ -300,18 +302,15 @@ export class WeaponSystem {
   /** 집게로 문 시간 (초) — 오래 물수록 세게 조임 */
   private clampSec = 0;
   private nextCrunch = 0;
-  private lastSlam = -1e9;
-  private downPeak = 0;
-  /**
-   * 망치로 바닥을 세게 내려찍음 (충격파). 기본: 연습장 인형을 날림.
-   * 술래 판(round.ts)이 바꿔 끼워서 달리는 생존자도 넘어뜨림.
-   */
-  onSlam: (at: THREE.Vector3) => void = (at) => {
-    for (const r of this.ragdolls()) {
-      if (!r.active) continue;
-      for (const p of Object.values(r.parts)) if (p.body.isEnabled()) pushOut(p.body, at, move.hammerSlamRadius, move.hammerSlamPush);
-    }
-  };
+  private depthVel = 0;
+  /** 창 찌르기 남은 시간 / 다시 찌르기까지 (초) */
+  private jab = 0;
+  private jabCool = 0;
+  /** 집게: 당긴 양 누적 (m) — 계속 당기면 뜯김 */
+  private tearPull = 0;
+  private lastTorsoRip = 0;
+  /** 창이 꽂힌 깊이: 손잡이에서 이 거리(m) 지점에 몸이 꿰여 있음 */
+  private impaleU = 0;
   /** 이번 한 번의 휘두름에서 이미 관절을 잘랐는지 — 한 번에 하나만 자름 (멈추거나 손 떼면 초기화) */
   private strokeCut = false;
 
@@ -510,6 +509,29 @@ export class WeaponSystem {
   }
 
   /**
+   * 손 ↔ 부위를 무기 축 위(손잡이에서 u m) 지점에서 연결. 무기가 돌면 매 단계 그 지점을 따라 옮김 (keepOnShaft).
+   * 부위 쪽은 point (월드) 자리.
+   */
+  private attachAt(h: Hand, part: Part, point: THREE.Vector3, u: number) {
+    const j = this.attach(h, part, point);
+    const a1 = this.dir.clone().multiplyScalar(u);
+    j.setAnchor1({ x: a1.x, y: a1.y, z: a1.z });
+    return j;
+  }
+
+  /** 꽂힌/물린 부위가 무기 축을 따라가게: 연결점을 지금 무기 방향으로 옮김 */
+  private keepOnShaft() {
+    if (this.impaled) {
+      const a = this.dir.clone().multiplyScalar(this.impaleU);
+      this.impaled.joint.setAnchor1({ x: a.x, y: a.y, z: a.z });
+    }
+    if (this.clamped) {
+      const a = this.dir.clone().multiplyScalar(this.def.headAt + 0.06);
+      this.clamped.joint.setAnchor1({ x: a.x, y: a.y, z: a.z });
+    }
+  }
+
+  /**
    * 깊이 자동: 앞쪽 가까이에 인형이 있으면 무기 깊이를 그 인형 깊이에 맞춰 둠 (화면에서 위아래·좌우로만 휘두르면 맞음).
    * 화면에서 무기와 가장 가까운 부위 기준. 없으면 기본 깊이.
    */
@@ -564,7 +586,6 @@ export class WeaponSystem {
       this.prevSeg = null;
       this.prevHead = null;
       this.headVel.set(0, 0, 0);
-    this.headVel.set(0, 0, 0);
       return;
     }
     this.clock += dt * 1000;
@@ -580,8 +601,21 @@ export class WeaponSystem {
       this.u += (this.lockU - this.u) * (1 - Math.exp(-move.weaponAimAssist * dt));
     }
     const dw = wTarget - this.w;
-    this.w += Math.sign(dw) * Math.min(Math.abs(dw), move.weaponDepthSpeed * dt);
-    const head = sh.clone().addScaledVector(right, this.u).addScaledVector(up, this.v).addScaledVector(fwd, this.w);
+    const stepW = Math.sign(dw) * Math.min(Math.abs(dw), move.weaponDepthSpeed * dt);
+    this.w += stepW;
+    this.depthVel = stepW / dt; // 자동으로 뻗는 속도 (찌르기 세기에서 뺌)
+    // 창 찌르기: 손가락을 휙 움직이면 창이 앞으로 "쿡" 뻗었다 돌아옴 (진짜로 창 방향으로 파고듦)
+    this.jabCool -= dt;
+    if (this.def.impales && !this.impaled && this.jab <= 0 && this.jabCool <= 0 && this.finger && this.headSpeed >= move.stabMinSpeed) {
+      this.jab = JAB_SEC;
+      this.jabCool = JAB_SEC + 0.25;
+    }
+    let jabOff = 0;
+    if (this.jab > 0) {
+      this.jab = Math.max(0, this.jab - dt);
+      jabOff = move.spearJab * Math.sin(Math.PI * (1 - this.jab / JAB_SEC));
+    }
+    const head = sh.clone().addScaledVector(right, this.u).addScaledVector(up, this.v).addScaledVector(fwd, this.w + jabOff);
     // 바닥 아래로는 안 감
     const floorY = this.player.feetY + 0.08;
     if (head.y < floorY) {
@@ -600,6 +634,7 @@ export class WeaponSystem {
     desired.normalize();
     this.dir.lerp(desired, 1 - Math.exp(-move.weaponTurnRate * dt)).normalize();
     this.updateEdge(h, dt);
+    this.keepOnShaft();
     this.abilityUpdate(h, dt);
 
     // 4) 판정: 지난 단계 → 지금 무기 위치 사이를 훑음
@@ -615,7 +650,6 @@ export class WeaponSystem {
    * 몬스터 능력 (8단계):
    * - 창: 꽂은 채로 무기를 움직이면 그대로 들려 다님. 꽂은 채 벽에 세게 대면 벽에 박아 고정.
    * - 집게: 문 동안 피해가 점점 세짐(으스러뜨림). 문 채 세게 당기면 그 부위를 뜯어냄.
-   * - 망치: 머리로 바닥을 세게 내려찍으면 충격파.
    */
   private abilityUpdate(h: Hand, dt: number) {
     // 창: 벽에 박기
@@ -648,30 +682,28 @@ export class WeaponSystem {
         // 몸 전체를 끌고 가는 건 빼고, 몸통에서 멀어지는 속도만 셈
         const tv = p.owner.parts.torso.body.linvel();
         const rel = this.headVel.clone().sub(new THREE.Vector3(tv.x, tv.y, tv.z));
-        if (away.lengthSq() > 1e-6 && rel.dot(away.normalize()) >= move.clawTearSpeed) {
+        const pull = away.lengthSq() > 1e-6 ? rel.dot(away.normalize()) : 0;
+        // 세게 홱 당기거나, 계속 당겨서 당긴 양이 쌓이면 뜯김
+        this.tearPull = Math.max(0, this.tearPull + (pull > 0.4 ? pull * dt : -dt * 0.2));
+        if (pull >= move.clawTearSpeed || this.tearPull >= move.clawTearPull) {
           const jp = p.owner.jointPoint(p);
           p.owner.detach(p, 'pull');
           this.fx.snap(jp);
           this.feel(p, jp, true, 1);
           this.markHit(p, `집게: ${p.name} 뜯어냄`, true);
         }
-      }
-    }
-    // 망치: 바닥 내려찍기
-    // 바닥 가까이서는 손이 느려지므로, 방금 전(약 0.15초)까지의 가장 빠른 내려오는 속도로 셈
-    this.downPeak = Math.max(this.downPeak * Math.exp(-dt * 7), -this.headVel.y);
-    if (this.def.crushMul >= 1 && this.clock - this.lastSlam >= move.hammerSlamCooldownMs && this.downPeak >= move.hammerSlamSpeed) {
-      const head = this.head(h);
-      const feet = this.player.feetY;
-      if (head.y <= feet + 0.3) {
-        this.downPeak = 0;
-        this.lastSlam = this.clock;
-        const at = new THREE.Vector3(head.x, feet, head.z);
-        this.fx.slam(at, 1.5);
-        this.fx.crunchBig(at);
-        this.onSlam(at);
-        this.lastEvent = '망치: 내려찍기 충격파';
-        this.events.push(this.lastEvent);
+      } else if (this.clamped && p.name === 'torso' && !p.destroyed && this.clock - this.lastTorsoRip > 450) {
+        // 몸통을 물고 당기면 살점을 한 움큼씩 뜯어냄 (큰 피해)
+        const tv = p.body.linvel();
+        const rel = this.headVel.clone().sub(new THREE.Vector3(tv.x, tv.y, tv.z));
+        if (rel.length() >= move.clawTearSpeed) {
+          this.lastTorsoRip = this.clock;
+          const at = this.head(h);
+          p.owner.damage(p, p.owner.maxHp('torso') * 0.35);
+          this.feel(p, at, true, 1.2);
+          this.fx.snap(at);
+          this.markHit(p, '집게: 몸통 살점 뜯음', true);
+        }
       }
     }
   }
@@ -791,15 +823,21 @@ export class WeaponSystem {
       this.lastSwoosh = this.clock;
       this.fx.swoosh(Math.min(1, fastest / this.strongSpeed));
     }
-    // 1) 창: 끝(마지막 0.3m)이 빠르게 들어가면 꽂힘
-    if (def.impales && !this.impaled && speedAt(len) >= move.stabMinSpeed) {
-      const t = touching(len - 0.3, len)[0];
+    // 1) 창: 끝이 "창 방향으로" 빠르게 파고들어야 꽂힘 (옆으로 휘두르면 그냥 때림).
+    //    자동으로 앞으로 뻗는 움직임은 뺌.
+    const tipV = now[1].clone().sub(prev[1]).divideScalar(dt);
+    const thrust = tipV.dot(this.dir) - this.depthVel * fwd.dot(this.dir);
+    if (def.impales && !this.impaled && thrust >= move.stabMinSpeed) {
+      const t = touching(len - 0.32, len)[0];
       if (t) {
-        const strength = speedAt(len) / this.strongSpeed;
+        const strength = Math.max(thrust, speedAt(len)) / this.strongSpeed;
         const strong = strength >= 1;
         t.p.owner.damage(t.p, strong ? t.p.owner.maxHp(t.p.name) * 2 : move.stabDamage);
         this.fx.stab(t.q);
-        this.impaled = { part: t.p, joint: this.attach(this.hand!, t.p, t.q) };
+        // 몸을 창대에 꿰기: 들어간 자리에서 몸 안쪽으로 조금 더 들어간 점이 창끝 조금 뒤에 걸림 → 창끝이 몸을 뚫고 나옴
+        const inner = t.q.clone().addScaledVector(this.dir, 0.12);
+        this.impaleU = len - 0.2;
+        this.impaled = { part: t.p, joint: this.attachAt(this.hand!, t.p, inner, this.impaleU) };
         this.feel(t.p, t.q, strong, strength);
         this.markHit(t.p, `찌르기: ${t.p.name} 꽂힘${strong ? ' 한방' : ''}`, true);
         return;
@@ -846,8 +884,9 @@ export class WeaponSystem {
         if (strength >= move.clawBiteStrength) {
           this.strike(t.p, strength, move.clawDamage * 0.3, '집게', t.q);
           if (!t.p.destroyed) {
-            this.clamped = { part: t.p, joint: this.attach(this.hand!, t.p, t.q) };
+            this.clamped = { part: t.p, joint: this.attachAt(this.hand!, t.p, t.q, def.headAt + 0.06) };
             this.clampSec = 0;
+            this.tearPull = 0;
             this.nextCrunch = 0.3;
             this.fx.grab();
             this.lastEvent = `집게: ${t.p.name} 물음`;

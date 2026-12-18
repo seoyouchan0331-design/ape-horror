@@ -85,6 +85,11 @@ export class Player {
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
   grounded = false;
+  /** 점프한 뒤 아직 안 내려옴 (착지 충격파용) */
+  private jumped = false;
+  private airMinVy = 0;
+  /** 점프 후 착지했을 때 (fallSpeed = 내려오던 가장 빠른 속도 m/s). 분쇄자 충격파 (round.ts) */
+  onLand: (fallSpeed: number) => void = () => {};
   state: MoveState = 'ground';
 
   // 리듬
@@ -518,6 +523,11 @@ export class Player {
     );
   }
 
+  /** AI용: 바로 점프 (t = 0~1 세기) */
+  forceJump(t: number) {
+    this.jump(move.jumpMinChargeMs + t * (move.jumpMaxChargeMs - move.jumpMinChargeMs));
+  }
+
   private jump(heldMs: number) {
     const t = THREE.MathUtils.clamp(
       (heldMs - move.jumpMinChargeMs) / Math.max(1, move.jumpMaxChargeMs - move.jumpMinChargeMs),
@@ -544,6 +554,8 @@ export class Player {
     }
     for (const a of Object.values(this.arms)) a.planted = false;
     this.grounded = false;
+    this.jumped = true;
+    this.airMinVy = 0;
     this.fx.jump(t);
   }
 
@@ -590,7 +602,14 @@ export class Player {
       undefined,
       this.body,
     );
+    const wasGrounded = this.grounded;
     this.grounded = !!hit && hit.normal1.y > 0.5 && v.y < 3;
+    if (!this.grounded) this.airMinVy = Math.min(this.airMinVy, v.y);
+    else if (!wasGrounded && this.jumped) {
+      this.jumped = false;
+      this.onLand(-this.airMinVy);
+    }
+    if (this.grounded && wasGrounded) this.airMinVy = 0;
 
     const mass = move.playerMass * this.massScale;
     if (Math.abs(this.collider.mass() - mass) > 1e-3) this.collider.setMass(mass);
@@ -695,6 +714,7 @@ export class Player {
   }
 
   respawn(p: THREE.Vector3) {
+    this.jumped = false;
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     for (const a of Object.values(this.arms)) a.planted = false;
