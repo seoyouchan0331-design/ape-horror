@@ -613,7 +613,7 @@ export class Round {
   private randomFloorPoint() {
     const cells = this.nav.cells(false);
     const c = cells[Math.floor(Math.random() * cells.length)];
-    return this.nav.center(c.x, c.z).add(new THREE.Vector3((Math.random() - 0.5) * CELL * 0.4, 0, (Math.random() - 0.5) * CELL * 0.4));
+    return this.nav.center(c).add(new THREE.Vector3((Math.random() - 0.5) * CELL * 0.4, 0, (Math.random() - 0.5) * CELL * 0.4));
   }
 
   /** 몬스터 자리에서 각 칸까지 걸음 수 (몬스터는 환풍구 못 지나감) */
@@ -636,7 +636,7 @@ export class Round {
     let bestScore = -1e9;
     for (let i = 0; i < 30; i++) {
       const cell = cells[Math.floor(Math.random() * cells.length)];
-      const c = this.nav.center(cell.x, cell.z).add(new THREE.Vector3((Math.random() - 0.5) * CELL * 0.35, 0, (Math.random() - 0.5) * CELL * 0.35));
+      const c = this.nav.center(cell).add(new THREE.Vector3((Math.random() - 0.5) * CELL * 0.35, 0, (Math.random() - 0.5) * CELL * 0.35));
       const st = steps.get(this.nav.key(cell));
       let score = (st === undefined ? 12 : st) * 2 + Math.random() * 6;
       if (this.blocked(eye, c.clone().setY(c.y + 0.3))) score += 8;
@@ -664,15 +664,16 @@ export class Round {
       const tc = nav.cellOf(target);
       const last = path.length ? nav.cellOf(path[path.length - 1]) : nav.nearestWalkable(pos, vent);
       // 목표 칸에 닿는 길이면 마지막 점은 목표 그 자리
-      if (last.x === tc.x && last.z === tc.z) {
+      if (last.x === tc.x && last.z === tc.z && last.l === tc.l) {
         if (path.length) path[path.length - 1] = target.clone();
         else path.push(target.clone());
-      } else if (!path.length) path.push(nav.center(last.x, last.z));
+      } else if (!path.length) path.push(nav.center(last));
       p.path = path;
     }
     const path = p.path;
     // 지나간 칸은 버림
-    while (path.length > 1 && Math.hypot(path[0].x - pos.x, path[0].z - pos.z) < 1.3) path.shift();
+    // (위아래 층이 겹치는 곳이 있어서 높이도 봄)
+    while (path.length > 1 && Math.hypot(path[0].x - pos.x, path[0].z - pos.z) < 1.3 && Math.abs(path[0].y - pos.y) < 1.5) path.shift();
     if (path.length > 1) {
       drv.steer(path[0], now, dt, pushMs, 0.1);
       return false;
@@ -733,9 +734,7 @@ export class Round {
     const toM = monster.clone().sub(from).setY(0).normalize();
     for (const [k, d] of mine) {
       if (d < 1 || d > 4) continue;
-      const x = k % nav.w;
-      const z = Math.floor(k / nav.w);
-      const c = nav.center(x, z);
+      const c = nav.center(nav.fromKey(k));
       const st = steps.get(k);
       let score = (st === undefined ? 14 : st) * 3 - d;
       // 몬스터를 지나쳐 가는 방향은 피함
