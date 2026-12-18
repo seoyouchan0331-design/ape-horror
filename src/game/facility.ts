@@ -5,7 +5,7 @@ import type { Prop } from './props';
 /**
  * 7단계 술래 맵: "백룸" 느낌의 끝없는 사무실 미로 (사용자 결정 2026-12-18: 연구 시설 → 백룸 스타일).
  * - 원작 맵을 베끼지 않고 배치는 새로 설계. 인터넷 공포 분위기 "백룸"(누런 벽지·낡은 카펫·형광등)만 참고.
- * - 4m 격자(기획서 2.2) 위에 방과 복도. 박스 플레이스홀더 (나중에 Blender 모델로 교체).
+ * - 6m 격자 위에 방과 복도 (처음 4m → "좁다" 피드백으로 넓힘). 박스 플레이스홀더 (나중에 Blender 모델로 교체).
  * - 천장이 있어서 벽을 타고 넘어갈 수 없음 (벽 타기는 되지만 미로를 건너뛰지 못함).
  * - 환풍구(o): 낮고 좁은 통로 → 생존자만 지나감 (몬스터는 커서 못 들어감, 기획서 7장 "좁은 곳은 둔함").
  * - 높은 단(H) + 경사로(W): 아래층이 내려다보이는 난간 단.
@@ -14,7 +14,7 @@ import type { Prop } from './props';
  */
 
 /**
- * 격자 (한 칸 = 4m). 행 = -z(북) → +z(남), 열 = -x(서) → +x(동)
+ * 격자 (한 칸 = CELL m). 행 = -z(북) → +z(남), 열 = -x(서) → +x(동)
  * # 벽 · . 바닥 · M 몬스터 시작 방 · S 생존자 시작 방 · o 환풍구(생존자 전용)
  * H 높은 단(1.5m) · W 경사로 (서쪽(-x)으로 올라감, 동쪽이 바닥 · 서쪽이 단)
  */
@@ -36,8 +36,9 @@ const LAYOUT = `
 ###############
 `;
 
-export const CELL = 4;
-const WALL_H = 4.5;
+/** 한 칸 크기 (m). 4m는 빠른 이동에 좁다는 사용자 피드백 → 6m */
+export const CELL = 6;
+const WALL_H = 5.5;
 const HIGH_Y = 1.5;
 const VENT_H = 1.4;
 const VENT_W = 1.6;
@@ -318,7 +319,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
           const rz = Z + dz * (CELL / 2 - 0.05);
           box(rx, HIGH_Y + 0.95, rz, along ? CELL : 0.08, 0.08, along ? 0.08 : CELL, COLORS.metal, false);
           box(rx, HIGH_Y + 0.5, rz, along ? CELL : 0.1, 1.0, along ? 0.1 : CELL, new THREE.MeshBasicMaterial({ visible: false }));
-          for (const t of [-1.6, 0, 1.6]) box(rx + (along ? t : 0), HIGH_Y + 0.47, rz + (along ? 0 : t), 0.07, 0.95, 0.07, COLORS.metal, false);
+          for (const t of [-CELL * 0.4, 0, CELL * 0.4]) box(rx + (along ? t : 0), HIGH_Y + 0.47, rz + (along ? 0 : t), 0.07, 0.95, 0.07, COLORS.metal, false);
         };
         rail(1, 0);
         rail(-1, 0);
@@ -364,8 +365,10 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
   const dead: THREE.Matrix4[] = [];
   for (const cell of nav.cells(false)) {
     if (nav.ch(cell.x, cell.z) === 'o') continue;
-    const m = new THREE.Matrix4().makeTranslation(cx(cell.x), WALL_H - 0.03, cz(cell.z));
-    ((cell.x * 5 + cell.z * 3) % 9 === 0 ? dead : lit).push(m);
+    for (const off of [-1.5, 1.5]) {
+      const m = new THREE.Matrix4().makeTranslation(cx(cell.x) + off, WALL_H - 0.03, cz(cell.z));
+      ((cell.x * 5 + cell.z * 3 + (off > 0 ? 1 : 0)) % 9 === 0 ? dead : lit).push(m);
+    }
   }
   const panelGeo = new THREE.BoxGeometry(1.2, 0.05, 0.6);
   for (const [list, color] of [
@@ -391,8 +394,9 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     [8, 13, 'crate', 0, 1.2], [9, 13, 'barrel', 0, 1.3],
   ];
   for (const [x, z, k, dx, dz] of STATIC) {
-    const X = cx(x) + dx;
-    const Z = cz(z) + dz;
+    // 칸 안 위치는 4m 칸 기준으로 적었으니 칸 크기에 맞춰 늘림
+    const X = cx(x) + (dx * CELL) / 4;
+    const Z = cz(z) + (dz * CELL) / 4;
     if (k === 'crate') {
       box(X, 0.45, Z, 0.9, 0.9, 0.9, COLORS.cardboard);
       box(X, 0.9, Z, 0.92, 0.04, 0.2, COLORS.base, false); // 테이프
@@ -423,7 +427,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     [5, 2, 0.8, 0.8], [12, 2, -0.8, 0.5], [3, 6, 0.5, -0.5], [11, 7, 0, 0], [4, 10, 0.5, 0.8], [11, 13, -0.6, -0.6], [8, 4, 0, 0],
   ];
   for (const [x, z, dx, dz] of DYN) {
-    const p = new THREE.Vector3(cx(x) + dx, 0.3, cz(z) + dz);
+    const p = new THREE.Vector3(cx(x) + (dx * CELL) / 4, 0.3, cz(z) + (dz * CELL) / 4);
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setCcdEnabled(true).setAngularDamping(0.3));
     world.createCollider(RAPIER.ColliderDesc.cuboid(0.25, 0.25, 0.25).setMass(5).setFriction(0.7).setRestitution(0.1), body);
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), mat(0xb38a52));
@@ -457,7 +461,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
         }
       });
       sc.background = new THREE.Color(0xb3a46a);
-      sc.fog = new THREE.Fog(0xb3a46a, 14, 42);
+      sc.fog = new THREE.Fog(0xb3a46a, 20, 60);
     },
   };
 }

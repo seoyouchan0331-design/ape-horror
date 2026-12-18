@@ -150,7 +150,8 @@ export async function startGame(app: HTMLElement) {
   // 무기를 들면 손가락은 무기 조종 / 잡혀 있으면 손 조작 잠김
   hands.captured = () => weapons!.side !== null || round!.meLocked;
   hands.grabBoost = (b) => round!.grabBoost(b); // 내가 몬스터: 생존자 몸은 더 쉽게 쥠
-  hands.allowStatic = () => !round!.iAmMonster || move.monsterWallGrab >= 1; // 몬스터는 눌러서 벽을 안 잡음
+  // 술래 판에서는 눌러서 벽을 안 잡음 (사용자 피드백: 자동으로 벽에 붙어 불편). 벽 타기는 Q/E로. 연습장은 그대로
+  hands.allowStatic = () => !round!.active || (round!.iAmMonster ? move.monsterWallGrab : move.survivorWallGrab) >= 1;
   hands.throwScale = () => (round!.iAmMonster ? move.monsterThrowScale : 1);
   touch.onGesture((g) => {
     if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);

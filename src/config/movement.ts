@@ -97,6 +97,7 @@ const defs = {
   monsterStrongHitScale: { label: '몬스터: 무기 한방 기준 속도 배율 (작을수록 쉽게 한방)', group: '술래 (AI 판)', min: 0.3, max: 1.5, step: 0.05, def: 0.7 },
   monsterMassScale: { label: '몬스터: 몸무게 배율 (부딪치면 생존자만 튕겨 나감)', group: '술래 (AI 판)', min: 1, max: 10, step: 0.5, def: 3 },
   monsterWallGrab: { label: '몬스터: 화면 눌러 벽·철봉 잡기 (0 = 안 잡음, 1 = 잡음). 벽 타기는 Q/E로', group: '술래 (AI 판)', min: 0, max: 1, step: 1, def: 0 },
+  survivorWallGrab: { label: '생존자: 화면 눌러 벽·철봉 잡기 (0 = 안 잡음, 1 = 잡음, 술래 판에서만. 연습장은 항상 잡음)', group: '술래 (AI 판)', min: 0, max: 1, step: 1, def: 0 },
   monsterGrabAssist: { label: '내가 몬스터: 생존자를 쥘 때 조준 보조 반경 배율', group: '술래 (AI 판)', min: 1, max: 4, step: 0.1, def: 2 },
   aiCatchRange: { label: 'AI 몬스터가 잡는 거리 (m)', group: '술래 (AI 판)', min: 0.8, max: 3, step: 0.1, def: 1.3 },
   aiKillDelayMs: { label: 'AI 몬스터가 잡고 처치하기까지 (ms)', group: '술래 (AI 판)', min: 200, max: 6000, step: 100, def: 1600 },

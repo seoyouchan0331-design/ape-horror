@@ -8,7 +8,7 @@ import { WEAPON_KINDS, buildWeaponMesh, type Seg, type WeaponKind, type WeaponSy
 import type { Feedback } from './feedback';
 import type { Prop } from './props';
 import type { Hand } from './hand';
-import type { Facility } from './facility';
+import { CELL, type Facility } from './facility';
 import { QUERY_NO_HANDS } from './physicsGroups';
 
 /**
@@ -613,7 +613,7 @@ export class Round {
   private randomFloorPoint() {
     const cells = this.nav.cells(false);
     const c = cells[Math.floor(Math.random() * cells.length)];
-    return this.nav.center(c.x, c.z).add(new THREE.Vector3((Math.random() - 0.5) * 1.6, 0, (Math.random() - 0.5) * 1.6));
+    return this.nav.center(c.x, c.z).add(new THREE.Vector3((Math.random() - 0.5) * CELL * 0.4, 0, (Math.random() - 0.5) * CELL * 0.4));
   }
 
   /** 몬스터 자리에서 각 칸까지 걸음 수 (몬스터는 환풍구 못 지나감) */
@@ -636,7 +636,7 @@ export class Round {
     let bestScore = -1e9;
     for (let i = 0; i < 30; i++) {
       const cell = cells[Math.floor(Math.random() * cells.length)];
-      const c = this.nav.center(cell.x, cell.z).add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 0, (Math.random() - 0.5) * 1.4));
+      const c = this.nav.center(cell.x, cell.z).add(new THREE.Vector3((Math.random() - 0.5) * CELL * 0.35, 0, (Math.random() - 0.5) * CELL * 0.35));
       const st = steps.get(this.nav.key(cell));
       let score = (st === undefined ? 12 : st) * 2 + Math.random() * 6;
       if (this.blocked(eye, c.clone().setY(c.y + 0.3))) score += 8;
