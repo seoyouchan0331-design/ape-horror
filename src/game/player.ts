@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { cloneModel, onModels, type ModelSet } from './models';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { Hand } from './hand';
@@ -37,6 +36,8 @@ interface Arm {
   hand: THREE.Vector3;
   armMesh: THREE.Mesh;
   handMesh: THREE.Mesh;
+  /** 몬스터일 때만 보이는 손톱 */
+  claws: THREE.Group;
 }
 
 const tmpV = new THREE.Vector3();
@@ -73,11 +74,9 @@ export class Player {
   /** 몸통 모양 (손으로 쥘 때 강조 표시용) */
   bodyMesh!: THREE.Mesh;
   private looks: { mat: THREE.MeshStandardMaterial; color: number }[] = [];
-  /** Blender 모델 (있으면): 유인원 몸 / 몬스터 몸, 팔·손 모델 */
-  private apeVis: THREE.Group | null = null;
-  private monVis: THREE.Group | null = null;
+  /** 몬스터일 때만 보이는 부품 (빛나는 눈, 이빨 입, 성난 눈썹, 우람한 어깨, 등 가시) */
+  private monsterBits = new THREE.Group();
   private monsterLook = false;
-  private armVis: Record<Side, { mon: THREE.Object3D; monHand: THREE.Object3D; handTints: THREE.MeshLambertMaterial[] }> | null = null;
 
   facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
   grounded = false;
@@ -141,6 +140,18 @@ export class Player {
         new THREE.MeshStandardMaterial({ color: APE.skin, flatShading: true }),
       );
       scene.add(armMesh, handMesh);
+      // 몬스터 손톱: 손 앞으로 뻗은 검은 갈고리 3개
+      const claws = new THREE.Group();
+      const clawMat = new THREE.MeshStandardMaterial({ color: 0x120808, flatShading: true });
+      clawMat.userData.fixed = true;
+      for (const x of [-0.055, 0, 0.055]) {
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.13, 4), clawMat);
+        c.position.set(x, -0.03, 0.14);
+        c.rotation.x = 1.9;
+        claws.add(c);
+      }
+      claws.visible = false;
+      handMesh.add(claws);
       return {
         side,
         held: false,
@@ -151,36 +162,10 @@ export class Player {
         hand: spawn.clone(),
         armMesh,
         handMesh,
+        claws,
       };
     };
     this.arms = { left: mkArm('left'), right: mkArm('right') };
-    onModels((m) => this.useModels(m));
-  }
-
-  /**
-   * 몬스터는 Blender 모델(monster.glb)로. 유인원은 원래 상자 모양 그대로 (사용자 결정: 상자 모양이 더 나음).
-   * 원래 상자 부품은 apeVis 묶음으로 옮겨서 몬스터일 때 숨김.
-   */
-  private useModels(m: ModelSet) {
-    const ape = new THREE.Group();
-    for (const c of [...this.root.children]) ape.add(c);
-    const mon = new THREE.Group();
-    if (m.monster.body) mon.add(cloneModel(m.monster.body).obj);
-    this.root.add(ape, mon);
-    this.apeVis = ape;
-    this.monVis = mon;
-    const vis = {} as NonNullable<typeof this.armVis>;
-    for (const side of ['left', 'right'] as Side[]) {
-      const a = this.arms[side];
-      const monArm = cloneModel(m.monster.arm).obj;
-      const monHand = cloneModel(m.monster.hand);
-      if (side === 'right') monHand.obj.scale.x *= -1; // 갈고리 엄지가 안쪽으로
-      a.armMesh.add(monArm);
-      a.handMesh.add(monHand.obj);
-      vis[side] = { mon: monArm, monHand: monHand.obj, handTints: monHand.tints.map((t) => t.mat) };
-    }
-    this.armVis = vis;
-    this.setMonsterLook(this.monsterLook);
   }
 
   private makeCollider() {
@@ -232,6 +217,48 @@ export class Player {
       this.root.add(ear, leg);
     }
     this.root.add(torso, belly, head, face, eyes);
+    this.buildMonsterBits();
+  }
+
+  /** 몬스터 전용 부품. 색이 고정이라 붉은 털 물들이기에서 빠짐 (userData.fixed) */
+  private buildMonsterBits() {
+    const g = this.monsterBits;
+    const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, basic = false) => {
+      const mat = basic ? new THREE.MeshBasicMaterial({ color }) : new THREE.MeshStandardMaterial({ color, flatShading: true });
+      mat.userData.fixed = true;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // 빛나는 붉은 눈 + 성난 눈썹 뼈
+    for (const sx of [-1, 1]) {
+      box(0.075, 0.045, 0.02, 0xff2a14, sx * 0.065, 0.53, 0.253, true);
+      box(0.14, 0.045, 0.07, 0x2a0808, sx * 0.075, 0.578, 0.235).rotation.z = sx * 0.38;
+    }
+    // 크게 벌린 입 + 이빨 (송곳니 4개)
+    box(0.22, 0.11, 0.04, 0x1e0303, 0, 0.405, 0.236);
+    box(0.26, 0.06, 0.12, 0x3a0b0b, 0, 0.345, 0.2); // 튀어나온 아래턱
+    for (let i = 0; i < 6; i++) {
+      const x = -0.085 + i * 0.034;
+      const fang = i === 0 || i === 5;
+      box(0.022, fang ? 0.06 : 0.032, 0.015, 0xeee4cc, x, fang ? 0.43 : 0.443, 0.258);
+      box(0.022, fang ? 0.055 : 0.028, 0.015, 0xeee4cc, x, fang ? 0.38 : 0.368, 0.258);
+    }
+    // 우람한 어깨 (등 쪽으로 솟은 근육)
+    for (const sx of [-1, 1]) box(0.24, 0.18, 0.32, 0x4a0d0d, sx * 0.25, 0.25, -0.04).rotation.z = -sx * 0.32;
+    box(0.36, 0.16, 0.2, 0x4a0d0d, 0, 0.3, -0.2); // 굽은 등 혹
+    // 등 가시
+    const spikeMat = new THREE.MeshStandardMaterial({ color: 0x150a0a, flatShading: true });
+    spikeMat.userData.fixed = true;
+    for (const [y, h] of [[0.42, 0.16], [0.26, 0.2], [0.1, 0.17], [-0.06, 0.13]]) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.045, h, 4), spikeMat);
+      sp.position.set(0, y, -0.3 - (y > 0.2 ? 0.02 : 0));
+      sp.rotation.x = -1.15;
+      g.add(sp);
+    }
+    g.visible = false;
+    this.root.add(g);
   }
 
   // ------------------------------------------------------------------ 입력
@@ -595,24 +622,16 @@ export class Player {
     if (!on) for (const h of Object.values(this.hands)) h.exitTouch();
   }
 
-  /** 몬스터 모습: 붉은 털 (크기는 setSize) */
+  /** 몬스터 모습: 검붉은 털 + 빛나는 눈·이빨·가시·손톱, 굵은 팔 (크기는 setSize) */
   setMonsterLook(on: boolean) {
     this.monsterLook = on;
-    if (this.armVis) {
-      for (const side of ['left', 'right'] as Side[]) {
-        const v = this.armVis[side];
-        const a = this.arms[side];
-        (a.armMesh.material as THREE.Material).visible = !on; // 원래 유인원 팔·손 상자
-        (a.handMesh.material as THREE.Material).visible = !on;
-        v.mon.visible = v.monHand.visible = on;
-      }
-      return;
-    }
+    this.monsterBits.visible = on;
+    for (const a of Object.values(this.arms)) a.claws.visible = on;
     if (!this.looks.length) {
       const mats = new Set<THREE.MeshStandardMaterial>();
       this.root.traverse((o) => {
         const m = (o as THREE.Mesh).material;
-        if (m instanceof THREE.MeshStandardMaterial) mats.add(m);
+        if (m instanceof THREE.MeshStandardMaterial && !m.userData.fixed) mats.add(m);
       });
       for (const a of Object.values(this.arms)) {
         mats.add(a.armMesh.material as THREE.MeshStandardMaterial);
@@ -622,7 +641,7 @@ export class Player {
     }
     for (const l of this.looks) {
       l.mat.color.setHex(l.color);
-      if (on) l.mat.color.lerp(new THREE.Color(0x8a1010), 0.55);
+      if (on) l.mat.color.lerp(new THREE.Color(0x6a0c0c), 0.68);
     }
   }
 
@@ -652,10 +671,7 @@ export class Player {
     if (!this.active) return;
     const p = this.body.translation();
     this.root.position.set(p.x, p.y, p.z);
-    if (this.apeVis && this.monVis) {
-      this.apeVis.visible = !this.hideBody && !this.monsterLook;
-      this.monVis.visible = !this.hideBody && this.monsterLook;
-    } else for (const c of this.root.children) c.visible = !this.hideBody;
+    for (const c of this.root.children) c.visible = !this.hideBody && (c !== this.monsterBits || this.monsterLook);
     this.root.rotation.set(0, this.facing, 0);
     // 비틀거림: 몸이 좌우로 휘청
     const stag = Math.max(0, this.staggerUntil - now) / Math.max(1, move.staggerMs);
@@ -687,14 +703,15 @@ export class Player {
       // 터치로 조작 중인 손은 노랗게, 무언가 쥐고 있으면 주황으로 빛남
       const mat = arm.handMesh.material as THREE.MeshStandardMaterial;
       mat.emissive.setHex(hand.hold !== 'none' ? 0x8a3000 : arm.side === this.activeSide ? 0x5a4600 : 0x000000);
-      if (this.armVis) for (const t of this.armVis[arm.side].handTints) t.emissive.copy(mat.emissive);
 
       const shoulder = this.shoulderWorld(arm.side, new THREE.Vector3());
       const d = tmpV.copy(arm.hand).sub(shoulder);
       const len = Math.max(0.01, d.length());
       arm.armMesh.position.copy(shoulder);
       arm.armMesh.quaternion.setFromUnitVectors(UP, d.normalize());
-      arm.armMesh.scale.set(this.size, len, this.size);
+      const thick = this.monsterLook ? 1.4 : 1; // 몬스터 팔은 굵고 손은 큼
+      arm.armMesh.scale.set(this.size * thick, len, this.size * thick);
+      arm.handMesh.scale.setScalar(this.size * (this.monsterLook ? 1.3 : 1));
       arm.handMesh.position.copy(arm.hand);
       arm.handMesh.quaternion.copy(this.root.quaternion);
       // 잃은 팔은 안 보임
