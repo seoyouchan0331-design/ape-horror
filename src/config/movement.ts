@@ -147,6 +147,10 @@ const defs = {
   bluntDamage: { label: '주 용도가 아닌 공격의 피해 (예: 망치로 베기)', group: '무기', min: 0, max: 200, step: 5, def: 15 },
   clawDamage: { label: '집게: 물고 있는 동안 초당 피해', group: '무기', min: 0, max: 300, step: 5, def: 70 },
 
+  // ---- 화면 (성능) ----
+  renderScale: { label: '화질 (화면 해상도 배율, 낮을수록 빠름·흐림. iPad 레티나는 최대 2)', group: '화면', min: 0.5, max: 2, step: 0.25, def: 1.25 },
+  showFps: { label: 'FPS 표시 (0=끔 / 1=켬)', group: '화면', min: 0, max: 1, step: 1, def: 1 },
+
   // ---- 카메라 / 손맛 ----
   cameraDistance: { label: '카메라 거리 (m)', group: '카메라·손맛', min: 1.5, max: 8, step: 0.1, def: 3.4 },
   cameraHeight: { label: '카메라 높이 (m)', group: '카메라·손맛', min: 0, max: 3, step: 0.05, def: 1.1 },

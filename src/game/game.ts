@@ -27,7 +27,7 @@ export async function startGame(app: HTMLElement) {
     <div id="view"></div>
     <div id="touch-layer"></div>
     <div id="hud-stats" class="hud">
-      상태: <b id="st-state">-</b> · 속도: <b id="st-speed">0</b> m/s · 높이: <b id="st-height">0</b> m<br/>
+      <span id="st-fps-wrap">FPS: <b id="st-fps">-</b> · </span>상태: <b id="st-state">-</b> · 속도: <b id="st-speed">0</b> m/s · 높이: <b id="st-height">0</b> m<br/>
       <div id="st-rhythm">
         리듬 배율: <b id="st-mult">x1.00</b> · 간격: <b id="st-int">-</b>
         <div class="combo" id="st-combo"></div>
@@ -84,7 +84,9 @@ export async function startGame(app: HTMLElement) {
 
   // ---- 렌더러 / 물리 세계 ----
   const renderer = new THREE.WebGLRenderer({ antialias: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // 화질: 튜닝 값(renderScale)과 기기 화면 배율 중 작은 쪽 (게임 루프에서 바뀌면 다시 적용)
+  let pixelRatio = Math.min(window.devicePixelRatio, move.renderScale);
+  renderer.setPixelRatio(pixelRatio);
   $('view').appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const world = new RAPIER.World({ x: 0, y: -move.gravity, z: 0 });
@@ -433,10 +435,26 @@ export async function startGame(app: HTMLElement) {
   let last = performance.now();
   let seenRound = 0;
 
+  let fpsFrames = 0;
+  let fpsSince = performance.now();
   renderer.setAnimationLoop(() => {
     const now = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    // FPS (1초마다 갱신) · 화질 변경 적용
+    fpsFrames++;
+    if (now - fpsSince >= 1000) {
+      $('st-fps').textContent = String(Math.round((fpsFrames * 1000) / (now - fpsSince)));
+      $('st-fps-wrap').hidden = !move.showFps;
+      fpsFrames = 0;
+      fpsSince = now;
+      const want = Math.min(window.devicePixelRatio, move.renderScale);
+      if (want !== pixelRatio) {
+        pixelRatio = want;
+        renderer.setPixelRatio(pixelRatio);
+        resize();
+      }
+    }
 
     // 화살표 키 카메라 (PC 디버그용)
     const k = keyboard.held;

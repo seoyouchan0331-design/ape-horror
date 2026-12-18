@@ -3,12 +3,13 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { Prop } from './props';
 
 /**
- * 7단계 술래 맵: 버려진 연구 시설 (기획서 7단계, 기준 이미지 style_guide.png · map_kit.png).
- * - 4m 격자(기획서 2.2) 위에 방과 복도를 미로처럼 배치. 배치는 새로 설계 (원작 맵을 베끼지 않음).
- * - 색: 어두운 청록 / 녹슨 주황 / 노란 비상등, 로우폴리 단색. 박스 플레이스홀더 (나중에 Blender 모델로 교체).
+ * 7단계 술래 맵: "백룸" 느낌의 끝없는 사무실 미로 (사용자 결정 2026-12-18: 연구 시설 → 백룸 스타일).
+ * - 원작 맵을 베끼지 않고 배치는 새로 설계. 인터넷 공포 분위기 "백룸"(누런 벽지·낡은 카펫·형광등)만 참고.
+ * - 4m 격자(기획서 2.2) 위에 방과 복도. 박스 플레이스홀더 (나중에 Blender 모델로 교체).
  * - 천장이 있어서 벽을 타고 넘어갈 수 없음 (벽 타기는 되지만 미로를 건너뛰지 못함).
  * - 환풍구(o): 낮고 좁은 통로 → 생존자만 지나감 (몬스터는 커서 못 들어감, 기획서 7장 "좁은 곳은 둔함").
  * - 높은 단(H) + 경사로(W): 아래층이 내려다보이는 난간 단.
+ * - iPad 성능: 점광원 없음. 형광등은 스스로 빛나는 판(한 번에 그림), 밝기는 전체 조명으로.
  * - 연습장(level.ts)과 겹치지 않게 멀리(ORIGIN) 떨어진 곳에 지음.
  */
 
@@ -44,16 +45,20 @@ const VENT_W = 1.6;
 export const ORIGIN = new THREE.Vector3(200, 0, 0);
 
 const COLORS = {
-  floor: 0x1a2a2b,
-  wall: 0x22393a,
-  wallDark: 0x162627,
-  rust: 0x8a3f1f,
-  rustLight: 0xa04a24,
-  metal: 0x2c3436,
-  lamp: 0xf2c94c,
-  red: 0xff2a1a,
-  grate: 0x111a1b,
-  screen: 0x6fe0b0,
+  carpet: 0x8a7a48,
+  wall: 0xc9b25a,
+  wall2: 0xbfa752,
+  wallTop: 0xa89346,
+  base: 0x5e4a2a,
+  ceiling: 0xd6cc9c,
+  panel: 0xfff4cf,
+  panelDead: 0x8d8566,
+  metal: 0x9a9277,
+  cardboard: 0xa47c48,
+  pillar: 0xc4ad56,
+  grate: 0x3a3424,
+  screen: 0x9fe0c0,
+  stain: 0x7d6a36,
 };
 
 export type Cell = { x: number; z: number };
@@ -238,10 +243,12 @@ export interface Facility {
 export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility {
   const nav = new Nav(LAYOUT);
   const group = new THREE.Group();
+  group.visible = false; // 술래 판에 들어갈 때만 보임
   scene.add(group);
-  const mats = new Map<number, THREE.MeshStandardMaterial>();
+  const mats = new Map<number, THREE.Material>();
+  // 램버트 재질: 스탠더드보다 가벼움 (iPad)
   const mat = (c: number) => {
-    if (!mats.has(c)) mats.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true }));
+    if (!mats.has(c)) mats.set(c, new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
     return mats.get(c)!;
   };
   const glow = (c: number) => new THREE.MeshBasicMaterial({ color: c });
@@ -267,15 +274,15 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
   const cx = (x: number) => ORIGIN.x + (x - nav.w / 2 + 0.5) * CELL;
   const cz = (z: number) => ORIGIN.z + (z - nav.h / 2 + 0.5) * CELL;
 
-  // 바닥 · 천장
-  box(ORIGIN.x, -0.25, ORIGIN.z, W, 0.5, D, COLORS.floor);
-  box(ORIGIN.x, WALL_H + 0.2, ORIGIN.z, W, 0.4, D, COLORS.wallDark);
-  // 바닥 격자선 (4m)
-  const grid = new THREE.GridHelper(Math.max(W, D), Math.max(nav.w, nav.h), 0x2c4a48, 0x22393a);
-  grid.position.set(ORIGIN.x, 0.01, ORIGIN.z);
-  group.add(grid);
+  // 바닥(낡은 카펫) · 천장(텍스 타일)
+  box(ORIGIN.x, -0.25, ORIGIN.z, W, 0.5, D, COLORS.carpet);
+  box(ORIGIN.x, WALL_H + 0.2, ORIGIN.z, W, 0.4, D, COLORS.ceiling);
+  // 천장 타일 줄눈 (2m 간격, 선 하나로 그림)
+  const ceilGrid = new THREE.GridHelper(Math.max(W, D), Math.max(nav.w, nav.h) * 2, 0xb3a87a, 0xb3a87a);
+  ceilGrid.position.set(ORIGIN.x, WALL_H - 0.01, ORIGIN.z);
+  group.add(ceilGrid);
 
-  // 벽: 가로로 이어진 # 칸을 한 상자로 합침 (충돌체 수 줄이기) + 녹슨 띠
+  // 벽: 가로로 이어진 # 칸을 한 상자로 합침 (충돌체·그리기 수 줄이기) + 걸레받이 + 위쪽 몰딩
   for (let z = 0; z < nav.h; z++) {
     let x = 0;
     while (x < nav.w) {
@@ -287,9 +294,9 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
       while (x2 + 1 < nav.w && nav.ch(x2 + 1, z) === '#') x2++;
       const len = (x2 - x + 1) * CELL;
       const mx = (cx(x) + cx(x2)) / 2;
-      box(mx, WALL_H / 2, cz(z), len, WALL_H, CELL, (x + z) % 3 === 0 ? COLORS.wallDark : COLORS.wall);
-      box(mx, 0.9, cz(z), len + 0.04, 0.35, CELL + 0.04, COLORS.rust, false); // 녹슨 주황 띠
-      box(mx, 0.12, cz(z), len + 0.06, 0.24, CELL + 0.06, COLORS.wallDark, false); // 걸레받이
+      box(mx, WALL_H / 2, cz(z), len, WALL_H, CELL, (x + z) % 2 === 0 ? COLORS.wall : COLORS.wall2);
+      box(mx, 0.1, cz(z), len + 0.05, 0.2, CELL + 0.05, COLORS.base, false); // 걸레받이
+      box(mx, WALL_H - 0.12, cz(z), len + 0.04, 0.08, CELL + 0.04, COLORS.wallTop, false); // 몰딩
       x = x2 + 1;
     }
   }
@@ -301,15 +308,17 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
       const X = cx(x);
       const Z = cz(z);
       if (c === 'H') {
-        // 높은 단 + 단 가장자리 난간 (경사로 쪽·단끼리는 열림)
-        box(X, HIGH_Y / 2, Z, CELL, HIGH_Y, CELL, COLORS.metal);
-        box(X, HIGH_Y - 0.05, Z, CELL - 0.1, 0.1, CELL - 0.1, COLORS.rust, false);
+        // 높은 단 (카펫 깔린 단) + 단 가장자리 난간 (경사로 쪽·단끼리는 열림)
+        box(X, HIGH_Y / 2, Z, CELL, HIGH_Y, CELL, COLORS.wall2);
+        box(X, HIGH_Y - 0.02, Z, CELL - 0.06, 0.06, CELL - 0.06, COLORS.carpet, false);
         const rail = (dx: number, dz: number) => {
           if (neighborIs(x + dx, z + dz, 'HW#')) return;
           const along = dx === 0;
-          box(X + dx * (CELL / 2 - 0.05), HIGH_Y + 0.5, Z + dz * (CELL / 2 - 0.05), along ? CELL : 0.08, 0.08, along ? 0.08 : CELL, COLORS.rustLight, false);
-          box(X + dx * (CELL / 2 - 0.05), HIGH_Y + 0.5, Z + dz * (CELL / 2 - 0.05), along ? CELL : 0.1, 1.0, along ? 0.1 : CELL, new THREE.MeshBasicMaterial({ visible: false }));
-          for (const t of [-1.6, 0, 1.6]) box(X + dx * (CELL / 2 - 0.05) + (along ? t : 0), HIGH_Y + 0.25, Z + dz * (CELL / 2 - 0.05) + (along ? 0 : t), 0.07, 0.5, 0.07, COLORS.metal, false);
+          const rx = X + dx * (CELL / 2 - 0.05);
+          const rz = Z + dz * (CELL / 2 - 0.05);
+          box(rx, HIGH_Y + 0.95, rz, along ? CELL : 0.08, 0.08, along ? 0.08 : CELL, COLORS.metal, false);
+          box(rx, HIGH_Y + 0.5, rz, along ? CELL : 0.1, 1.0, along ? 0.1 : CELL, new THREE.MeshBasicMaterial({ visible: false }));
+          for (const t of [-1.6, 0, 1.6]) box(rx + (along ? t : 0), HIGH_Y + 0.47, rz + (along ? 0 : t), 0.07, 0.95, 0.07, COLORS.metal, false);
         };
         rail(1, 0);
         rail(-1, 0);
@@ -319,11 +328,8 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
         // 경사로: 서쪽(-x)이 높음
         const ang = Math.atan2(HIGH_Y, CELL);
         const len = Math.hypot(HIGH_Y, CELL);
-        box(X, HIGH_Y / 2 - 0.12, Z, len, 0.3, CELL - 0.4, COLORS.metal, true, -ang);
-        for (let i = 0; i < 5; i++) {
-          const t = (i + 0.5) / 5;
-          box(X + CELL / 2 - t * CELL, t * HIGH_Y + 0.05, Z, 0.12, 0.05, CELL - 0.6, COLORS.rust, false);
-        }
+        box(X, HIGH_Y / 2 - 0.12, Z, len, 0.3, CELL - 0.4, COLORS.carpet, true, -ang);
+        for (const s of [-1, 1]) box(X, HIGH_Y / 2 + 0.05, Z + s * (CELL / 2 - 0.15), len, 0.06, 0.12, COLORS.metal, false, -ang);
       } else if (c === 'o') {
         // 환풍구: 양옆을 막아 좁게, 위를 낮게 (생존자만 통과)
         const alongX = neighborIs(x - 1, z, '.MSHW') || neighborIs(x + 1, z, '.MSHW');
@@ -333,18 +339,46 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
           else box(X + s * (VENT_W / 2 + side / 2), WALL_H / 2, Z, side, WALL_H, CELL, COLORS.wall);
         }
         const topH = WALL_H - VENT_H;
-        box(X, VENT_H + topH / 2, Z, alongX ? CELL : VENT_W, topH, alongX ? VENT_W : CELL, COLORS.wallDark);
-        // 입구 철창 테두리 (보이기만)
+        box(X, VENT_H + topH / 2, Z, alongX ? CELL : VENT_W, topH, alongX ? VENT_W : CELL, COLORS.wall2);
+        // 통로 안은 어두운 철판 바닥 + 입구 테두리
+        box(X, 0.02, Z, alongX ? CELL : VENT_W, 0.04, alongX ? VENT_W : CELL, COLORS.grate, false);
         for (const s of [-1, 1]) {
           const ex = alongX ? X + s * (CELL / 2 - 0.05) : X;
           const ez = alongX ? Z : Z + s * (CELL / 2 - 0.05);
           box(ex, VENT_H + 0.08, ez, alongX ? 0.1 : VENT_W + 0.2, 0.16, alongX ? VENT_W + 0.2 : 0.1, COLORS.grate, false);
         }
+      } else if (c !== '#') {
+        // 카펫 얼룩 (가끔)
+        if ((x * 7 + z * 13) % 5 === 0) {
+          const st = new THREE.Mesh(new THREE.CircleGeometry(0.6 + ((x + z) % 3) * 0.3, 7), mat(COLORS.stain));
+          st.rotation.x = -Math.PI / 2;
+          st.position.set(X + ((x % 3) - 1) * 0.8, (c === 'H' ? HIGH_Y : 0) + 0.012, Z + ((z % 3) - 1) * 0.8);
+          group.add(st);
+        }
       }
     }
   }
 
+  // 형광등 판: 걸을 수 있는 칸마다 하나 (가끔 꺼진 것). 인스턴스로 한 번에 그림 → 가벼움
+  const lit: THREE.Matrix4[] = [];
+  const dead: THREE.Matrix4[] = [];
+  for (const cell of nav.cells(false)) {
+    if (nav.ch(cell.x, cell.z) === 'o') continue;
+    const m = new THREE.Matrix4().makeTranslation(cx(cell.x), WALL_H - 0.03, cz(cell.z));
+    ((cell.x * 5 + cell.z * 3) % 9 === 0 ? dead : lit).push(m);
+  }
+  const panelGeo = new THREE.BoxGeometry(1.2, 0.05, 0.6);
+  for (const [list, color] of [
+    [lit, COLORS.panel],
+    [dead, COLORS.panelDead],
+  ] as const) {
+    const inst = new THREE.InstancedMesh(panelGeo, glow(color), list.length);
+    list.forEach((m, i) => inst.setMatrixAt(i, m));
+    group.add(inst);
+  }
+
   // 숨을 곳·장애물 (고정): [칸 x, 칸 z, 종류, 칸 안 위치 dx, dz]
+  // 백룸 느낌: 기둥, 쌓인 종이 상자, 서류함, 버려진 책상
   type Kind = 'crate' | 'crateBig' | 'barrel' | 'locker' | 'terminal';
   const STATIC: [number, number, Kind, number, number][] = [
     [5, 1, 'crateBig', -0.9, -0.9], [6, 1, 'crate', 0.6, -1.2], [9, 2, 'barrel', 1.2, 1.2], [7, 2, 'terminal', 0, 1.3],
@@ -359,32 +393,32 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
   for (const [x, z, k, dx, dz] of STATIC) {
     const X = cx(x) + dx;
     const Z = cz(z) + dz;
-    if (k === 'crate') box(X, 0.55, Z, 1.1, 1.1, 1.1, COLORS.metal);
-    else if (k === 'crateBig') {
-      box(X, 0.8, Z, 1.6, 1.6, 1.6, COLORS.wallDark);
-      box(X, 0.8, Z, 1.64, 0.2, 1.64, COLORS.rust, false);
+    if (k === 'crate') {
+      box(X, 0.45, Z, 0.9, 0.9, 0.9, COLORS.cardboard);
+      box(X, 0.9, Z, 0.92, 0.04, 0.2, COLORS.base, false); // 테이프
+    } else if (k === 'crateBig') {
+      // 종이 상자 더미
+      box(X, 0.5, Z, 1.6, 1.0, 1.4, COLORS.cardboard);
+      box(X + 0.15, 1.35, Z - 0.1, 1.0, 0.7, 0.9, 0xb38a52);
     } else if (k === 'barrel') {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.2, 8), mat(COLORS.metal));
-      m.position.set(X, 0.6, Z);
-      group.add(m);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.2, 8), mat(COLORS.rust));
-      band.position.set(X, 0.75, Z);
-      group.add(band);
-      world.createCollider(RAPIER.ColliderDesc.cylinder(0.6, 0.45).setTranslation(X, 0.6, Z).setFriction(0.8));
+      // 네모 기둥 (바닥~천장): 시야를 가림
+      box(X, WALL_H / 2, Z, 0.8, WALL_H, 0.8, COLORS.pillar);
+      box(X, 0.1, Z, 0.84, 0.2, 0.84, COLORS.base, false);
     } else if (k === 'locker') {
-      box(X, 1.1, Z, 1.0, 2.2, 0.7, COLORS.wall);
-      for (const s of [-0.25, 0.25]) box(X + s, 1.6, Z + 0.36, 0.3, 0.06, 0.02, COLORS.grate, false);
+      // 서류함
+      box(X, 0.75, Z, 0.9, 1.5, 0.7, COLORS.metal);
+      for (const h of [0.4, 0.85, 1.3]) box(X, h, Z + 0.36, 0.3, 0.05, 0.02, COLORS.grate, false);
     } else if (k === 'terminal') {
-      box(X, 0.5, Z, 1.2, 1.0, 0.8, COLORS.metal);
-      box(X, 1.25, Z, 0.7, 0.5, 0.1, COLORS.wallDark);
-      box(X, 1.25, Z + (dz < 0 ? 0.06 : -0.06), 0.55, 0.35, 0.02, glow(COLORS.screen), false);
+      // 버려진 책상 + 낡은 모니터
+      box(X, 0.72, Z, 1.6, 0.06, 0.8, COLORS.cardboard);
+      for (const sx of [-0.7, 0.7]) box(X + sx, 0.35, Z, 0.08, 0.7, 0.7, COLORS.metal);
+      box(X, 0.98, Z, 0.5, 0.45, 0.45, COLORS.metal, false);
+      box(X, 1.0, Z + (dz < 0 ? 0.23 : -0.23), 0.36, 0.28, 0.02, glow(COLORS.screen), false);
     }
   }
 
-  // 쥐고 던질 수 있는 작은 상자 (움직임)
+  // 쥐고 던질 수 있는 작은 종이 상자 (움직임)
   const props: Prop[] = [];
-  /** 점광원은 술래 판에 들어갈 때만 켬 (연습장에서 불필요한 조명 계산 줄이기) */
-  const lights: THREE.Light[] = [];
   const DYN: [number, number, number, number][] = [
     [5, 2, 0.8, 0.8], [12, 2, -0.8, 0.5], [3, 6, 0.5, -0.5], [11, 7, 0, 0], [4, 10, 0.5, 0.8], [11, 13, -0.6, -0.6], [8, 4, 0, 0],
   ];
@@ -392,40 +426,9 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     const p = new THREE.Vector3(cx(x) + dx, 0.3, cz(z) + dz);
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setCcdEnabled(true).setAngularDamping(0.3));
     world.createCollider(RAPIER.ColliderDesc.cuboid(0.25, 0.25, 0.25).setMass(5).setFriction(0.7).setRestitution(0.1), body);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial({ color: 0x8a6a3a, roughness: 0.8, flatShading: true }));
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), mat(0xb38a52));
     scene.add(mesh);
     props.push({ body, mesh, home: p.clone() });
-  }
-
-  // 조명: 천장 노란 등 (빛 기둥 느낌) + 빨간 경고등. iPad 성능 때문에 점광원은 적게
-  const LAMPS: [number, number][] = [
-    [2, 1], [7, 1], [12, 2], [3, 4], [9, 5], [13, 8], [5, 10], [4, 12], [10, 13], [9, 10],
-  ];
-  for (const [x, z] of LAMPS) {
-    const X = cx(x);
-    const Z = cz(z);
-    box(X, WALL_H - 0.06, Z, 1.4, 0.1, 0.3, glow(COLORS.lamp), false);
-    const light = new THREE.PointLight(COLORS.lamp, 22, 10, 1.6);
-    light.position.set(X, WALL_H - 0.4, Z);
-    lights.push(light);
-    // 빛 기둥 (반투명)
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(1.6, WALL_H - 0.2, 10, 1, true),
-      new THREE.MeshBasicMaterial({ color: COLORS.lamp, transparent: true, opacity: 0.045, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    cone.position.set(X, (WALL_H - 0.2) / 2, Z);
-    group.add(cone);
-  }
-  const REDS: [number, number, number, number][] = [
-    [1, 2, -1, 0], [13, 4, 1, 0], [6, 8, 0, 1], [8, 11, 0, 1], [13, 13, 1, 0],
-  ];
-  for (const [x, z, sx, sz] of REDS) {
-    const X = cx(x) + sx * (CELL / 2 - 0.05);
-    const Z = cz(z) + sz * (CELL / 2 - 0.05);
-    box(X, 2.4, Z, sx ? 0.08 : 0.3, 0.3, sz ? 0.08 : 0.3, glow(COLORS.red), false);
-    const red = new THREE.PointLight(COLORS.red, 5, 5, 1.8);
-    red.position.set(X - sx * 0.4, 2.3, Z - sz * 0.4);
-    lights.push(red);
   }
 
   const monsterSpawn = nav.roomCenter('M').setY(1.4);
@@ -437,18 +440,24 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World): Facility
     survivorSpawn,
     props,
     enter(sc: THREE.Scene) {
-      for (const l of lights) group.add(l);
-      // 연습장 밝은 조명을 낮추고, 어두운 청록 분위기로
+      group.visible = true;
+      // 형광등 아래 누런 실내: 점광원은 끄고(연습장 등 포함), 전체 조명을 밝고 따뜻하게
       sc.traverse((o) => {
+        if (o instanceof THREE.PointLight) o.visible = false;
         if (o instanceof THREE.HemisphereLight) {
-          o.intensity = 0.45;
-          o.color.setHex(0x4a8a84);
-          o.groundColor.setHex(0x050b0c);
+          o.intensity = 1.6;
+          o.color.setHex(0xfff2c8);
+          o.groundColor.setHex(0x6b5a32);
         }
-        if (o instanceof THREE.DirectionalLight) o.intensity = 0;
+        if (o instanceof THREE.DirectionalLight) {
+          // 위에서 내리쬐는 형광등 느낌 (그림자 없음, 면마다 밝기 차이만)
+          o.intensity = 0.55;
+          o.color.setHex(0xfff0c0);
+          o.position.set(3, 20, 6);
+        }
       });
-      sc.background = new THREE.Color(0x05090a);
-      sc.fog = new THREE.Fog(0x05090a, 6, 30);
+      sc.background = new THREE.Color(0xb3a46a);
+      sc.fog = new THREE.Fog(0xb3a46a, 14, 42);
     },
   };
 }
