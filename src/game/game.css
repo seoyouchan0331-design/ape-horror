@@ -268,3 +268,222 @@ html, body {
   opacity: 0;
   background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 45%, rgba(60, 0, 0, 0.55) 75%, rgba(20, 0, 0, 0.9) 100%);
 }
+
+/* ===================================================================
+ * 7단계 (3) UI 다듬기 — reference/ui_*.jpg 느낌: 픽셀 글꼴, 노란 글자, 어두운 갈색 판 + 노란 테두리
+ * 글꼴: 갈무리11 Bold (OFL 무료 글꼴, public/fonts/Galmuri-OFL.md)
+ * =================================================================== */
+@font-face {
+  font-family: 'Galmuri';
+  src: url('./fonts/Galmuri11-Bold.woff2') format('woff2');
+  font-display: swap;
+}
+[hidden] { display: none !important; }
+:root {
+  --ui-yellow: #f2d25c;
+  --ui-panel: rgba(38, 30, 14, 0.82);
+  --ui-border: #c9a440;
+  --ui-red: #e0392b;
+  --pixel: 'Galmuri', -apple-system, 'Malgun Gothic', sans-serif;
+}
+
+/* 오른쪽 위 버튼들 */
+#buttons button, #tuning button {
+  font-family: var(--pixel);
+  color: var(--ui-yellow);
+  background: var(--ui-panel);
+  border: 2px solid var(--ui-border);
+  border-radius: 10px;
+}
+#btn-help { min-width: 40px; font-size: 18px !important; }
+
+/* FPS: 왼쪽 위 작게 */
+#hud-fps {
+  position: absolute;
+  z-index: 3;
+  top: max(8px, env(safe-area-inset-top));
+  left: 10px;
+  pointer-events: none;
+  font-family: var(--pixel);
+  font-size: 12px;
+  color: rgba(255, 245, 210, 0.7);
+  text-shadow: 0 1px 2px #000;
+}
+#hud-stats { top: calc(max(8px, env(safe-area-inset-top)) + 20px); }
+#hud-help { background: var(--ui-panel); border-color: var(--ui-border); color: #eadfb8; }
+#hud-help b { color: var(--ui-yellow); }
+
+/* 술래 판 위 가운데: 큰 시간 + 생존자 얼굴 + 역할 띠 */
+#hud-round {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--pixel);
+  text-shadow: 0 2px 0 #000, 0 0 8px rgba(0, 0, 0, 0.6);
+}
+#hud-round .phase { font-size: 13px; color: #eadfb8; }
+#hud-round .timer { font-size: 52px; line-height: 1.05; color: var(--ui-yellow); letter-spacing: 2px; }
+#hud-round .faces { display: flex; justify-content: center; gap: 6px; margin: 4px 0 6px; }
+#hud-round .face { position: relative; width: 34px; height: 34px; border-radius: 8px; }
+#hud-round .face svg { width: 100%; height: 100%; display: block; }
+#hud-round .face.me { box-shadow: 0 0 0 2px var(--ui-yellow); }
+#hud-round .face.caught, #hud-round .face.down { box-shadow: 0 0 0 2px #ff8a3c; animation: rd-blink 0.6s infinite alternate; }
+#hud-round .face.dead svg { filter: grayscale(1) brightness(0.45); }
+#hud-round .face .x::before, #hud-round .face .x::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 50%;
+  height: 3px;
+  background: var(--ui-red);
+  transform: rotate(45deg);
+}
+#hud-round .face .x::after { transform: rotate(-45deg); }
+@keyframes rd-blink { from { opacity: 1; } to { opacity: 0.45; } }
+#hud-round .role {
+  display: inline-block;
+  font-size: 15px;
+  padding: 3px 16px;
+  border-radius: 4px;
+}
+#hud-round .role small { font-size: 12px; opacity: 0.85; margin-left: 6px; }
+#hud-round .role.monster {
+  color: #ff5a4a;
+  background: linear-gradient(90deg, transparent, rgba(70, 6, 4, 0.85) 15%, rgba(70, 6, 4, 0.85) 85%, transparent);
+  font-size: 18px;
+  letter-spacing: 1px;
+}
+#hud-round .role.survivor { color: #b8f0c4; background: rgba(10, 30, 16, 0.55); }
+#hud-round .info { margin-top: 3px; font-size: 13px; color: #eadfb8; }
+
+/* 몬스터일 때 화면 전체 붉은 톤 */
+#monster-tint {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(255, 70, 40, 0.16) 30%, rgba(150, 10, 5, 0.42) 100%);
+  mix-blend-mode: multiply;
+}
+
+/* 가운데 큰 글자 (몬스터 발표 · 숨어라) */
+#rd-center { font-family: var(--pixel); font-size: 34px; line-height: 1.35; color: #fff4d0; text-shadow: 0 3px 0 #000, 0 0 12px #000; }
+#rd-center b { color: var(--ui-red); font-size: 46px; }
+#rd-notice { font-family: var(--pixel); background: rgba(70, 6, 4, 0.85); border: 2px solid var(--ui-red); }
+
+/* 결과 화면: 플레이어 카드 */
+#rd-result {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(20, 14, 4, 0.55), rgba(40, 4, 2, 0.85));
+  font-family: var(--pixel);
+}
+#rd-result .res-panel {
+  width: min(560px, 92vw);
+  background: var(--ui-panel);
+  border-radius: 14px;
+  padding: 18px 22px;
+  text-align: center;
+}
+#rd-result .res-head { font-size: 44px; line-height: 1.1; text-shadow: 0 3px 0 #000; }
+#rd-result .res-head.win { color: var(--ui-yellow); }
+#rd-result .res-head.lose { color: var(--ui-red); }
+#rd-result .res-sub { color: #eadfb8; margin: 2px 0 12px; padding-bottom: 10px; border-bottom: 2px solid var(--ui-border); }
+#rd-result .res-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 70px 1.2fr;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  padding: 5px 10px;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 10px;
+  color: #fff4d0;
+  text-align: left;
+}
+#rd-result .res-row .face { width: 40px; height: 40px; border: 2px solid var(--ui-border); border-radius: 8px; overflow: hidden; }
+#rd-result .res-row .face svg { width: 100%; height: 100%; display: block; }
+#rd-result .res-row .badge { text-align: center; padding: 3px 0; border-radius: 6px; background: var(--ui-yellow); color: #2a1f08; font-size: 13px; }
+#rd-result .res-row .stat { color: #eadfb8; font-size: 13px; border-left: 2px solid rgba(201, 164, 64, 0.5); padding-left: 10px; }
+#rd-result .res-row.dead .badge { background: #555; color: #ddd; }
+#rd-result .res-row.dead .face svg { filter: grayscale(1) brightness(0.5); }
+#rd-result .res-row.monster { margin-top: 12px; }
+#rd-result .res-row.monster .face { border-color: var(--ui-red); }
+#rd-result .res-row.monster .badge { background: var(--ui-red); color: #fff; }
+#rd-result .res-row.me { box-shadow: inset 0 0 0 2px var(--ui-yellow); }
+#rd-result .res-foot { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 14px; color: #bfb08a; font-size: 13px; }
+#rd-result #btn-next {
+  font-family: var(--pixel);
+  font-size: 20px;
+  color: var(--ui-yellow);
+  background: rgba(20, 15, 6, 0.9);
+  border: 2px solid var(--ui-border);
+  border-radius: 12px;
+  padding: 8px 26px;
+}
+
+/* 시작 화면 */
+#start-overlay {
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 35%, rgba(20, 14, 2, 0.85) 100%),
+    repeating-linear-gradient(90deg, #b59c45 0 26px, #a88f3d 26px 30px),
+    #a88f3d;
+  font-family: var(--pixel);
+  gap: 18px;
+}
+#start-overlay .title {
+  font-size: clamp(48px, 10vw, 96px);
+  line-height: 1;
+  color: #fff0b0;
+  text-shadow: 0 5px 0 #4a3a12, 0 0 24px rgba(0, 0, 0, 0.6);
+  letter-spacing: 4px;
+}
+#start-overlay .title small { display: block; font-size: 16px; letter-spacing: 1px; color: #3a2d0c; text-shadow: none; margin-top: 10px; }
+#start-overlay .lobby button, #start-overlay .lobby button.sub {
+  font-family: var(--pixel);
+  font-size: 26px;
+  min-width: min(380px, 70vw);
+  padding: 16px 20px;
+  color: var(--ui-yellow);
+  background: rgba(40, 30, 10, 0.92);
+  border: 3px solid var(--ui-border);
+  border-radius: 14px;
+  font-weight: 400;
+}
+#start-overlay .tap { border: 0; font-size: 16px; padding: 0; color: #3a2d0c; }
+#start-overlay .corner {
+  position: absolute;
+  left: 18px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 52px;
+  height: 52px;
+  font-family: var(--pixel);
+  font-size: 24px;
+  color: var(--ui-yellow);
+  background: rgba(40, 30, 10, 0.92);
+  border: 3px solid var(--ui-border);
+  border-radius: 12px;
+}
+#start-overlay .more {
+  position: absolute;
+  left: 84px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  max-width: min(560px, 80vw);
+  text-align: left;
+  background: rgba(30, 22, 6, 0.94);
+  border: 2px solid var(--ui-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-family: -apple-system, 'Malgun Gothic', sans-serif;
+}
+#start-overlay .more p { color: #eadfb8; padding: 0; font-size: 14px; }
+#start-overlay .more b { color: var(--ui-yellow); }
+#start-overlay .more .multi { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; color: #bfb08a; font-size: 13px; }
+#start-overlay .more .multi button, #start-overlay .more .multi input { font-size: 15px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ui-border); background: #2a2010; color: #eadfb8; }
+#start-overlay .more .multi input { width: 100px; text-align: center; letter-spacing: 4px; text-transform: uppercase; background: #fff; color: #111; }
+#start-overlay .more .join { display: flex; gap: 6px; }

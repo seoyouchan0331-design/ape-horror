@@ -27,8 +27,9 @@ export async function startGame(app: HTMLElement) {
   app.innerHTML = `
     <div id="view"></div>
     <div id="touch-layer"></div>
+    <div id="hud-fps">FPS <b id="st-fps">-</b></div>
     <div id="hud-stats" class="hud">
-      <span id="st-fps-wrap">FPS: <b id="st-fps">-</b> · </span>상태: <b id="st-state">-</b> · 속도: <b id="st-speed">0</b> m/s · 높이: <b id="st-height">0</b> m<br/>
+      상태: <b id="st-state">-</b> · 속도: <b id="st-speed">0</b> m/s · 높이: <b id="st-height">0</b> m<br/>
       <div id="st-rhythm">
         리듬 배율: <b id="st-mult">x1.00</b> · 간격: <b id="st-int">-</b>
         <div class="combo" id="st-combo"></div>
@@ -42,11 +43,15 @@ export async function startGame(app: HTMLElement) {
       <div class="dummy-title"><span id="dummy-title">더미 인형</span> <span id="dummy-dead"></span></div>
       <div id="dummy-parts"></div>
     </div>
+    <div id="monster-tint" hidden></div>
     <div id="hud-round" hidden>
-      <div class="role" id="rd-role"></div>
+      <div class="phase" id="rd-phase"></div>
       <div class="timer" id="rd-timer"></div>
+      <div class="faces" id="rd-faces"></div>
+      <div class="role" id="rd-role"></div>
       <div class="info" id="rd-info"></div>
     </div>
+    <div id="rd-result" hidden></div>
     <div id="rd-dark" hidden><div>몬스터는 숨는 시간 동안 못 움직여요<br/><b id="rd-dark-sec"></b></div></div>
     <div id="rd-center" hidden></div>
     <div id="rd-notice" hidden></div>
@@ -54,7 +59,7 @@ export async function startGame(app: HTMLElement) {
     <div id="charge" hidden><div></div></div>
     <div id="squeeze" hidden><div></div></div>
     <div id="aim-cursor" hidden></div>
-    <div id="hud-help" class="hud">
+    <div id="hud-help" class="hud" hidden>
       <b>Q/E</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 · <b>Q+E 꾹 → 떼기</b> 점프 · 벽 앞에서 <b>Q/E</b> 벽 타기<br/>
       <b>물건 근처를 누르고 끌기</b> 쥐고 옮기기 (떼도 계속 쥠) · <b>빠르게 끌다 떼기</b> 던지기 · <b>더블탭</b> 놓기 · 쥔 채 <b>꾹</b> 쥐어짜기 · <b style="color:#ff3b30">빨간 표시</b> = 팔이 안 닿음<br/>
       손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키) · <b>V</b> 또는 👁 버튼: 1인칭/3인칭<br/>
@@ -62,22 +67,30 @@ export async function startGame(app: HTMLElement) {
     </div>
     <div id="buttons">
       <button id="btn-mic" hidden>🎤 마이크 끄기</button>
+      <button id="btn-help">?</button>
       <button id="btn-respawn">처음 위치로</button>
       <button id="btn-dummy">인형 리셋</button>
       <button id="btn-view">👁 1인칭</button>
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
-      <h1>6단계 · 술래 모드 (AI 상대)</h1>
-      <p><b>AI랑 하기</b>: 나와 AI들 중 한 명이 랜덤으로 몬스터가 돼요. 생존자는 숨고 도망치고, 몬스터는 잡아서 처치!<br/>
-      <b>연습장</b>: 더미 인형으로 이동·손·무기 연습. <b>방 만들기/들어가기</b>: 온라인 멀티 시험판 (보류 중).</p>
+      <div class="title">APE HORROR<small>가제 · 술래 모드</small></div>
       <div class="lobby" id="lobby" hidden>
         <button id="btn-ai">AI랑 하기</button>
-        <button id="btn-solo" class="sub">연습장</button>
-        <button id="btn-host" class="sub">방 만들기</button>
-        <div class="join"><input id="room-code" maxlength="4" placeholder="방 코드" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button id="btn-join">들어가기</button></div>
+        <button id="btn-solo">연습장</button>
       </div>
       <div class="tap" id="start-tap">불러오는 중…</div>
+      <button id="btn-info" class="corner">i</button>
+      <div class="more" id="start-more" hidden>
+        <p><b>AI랑 하기</b>: 나와 AI들 중 한 명이 랜덤으로 몬스터가 돼요. 생존자는 숨고 도망치고, 몬스터는 잡아서 처치!<br/>
+        <b>연습장</b>: 더미 인형으로 이동·손·무기 연습.<br/>
+        조작: 키보드 <b>Q/E</b>로 팔을 밀어 달리기, 화면을 눌러 손 뻗기. 게임 중 <b>?</b> 버튼으로 조작법을 다시 볼 수 있어요.</p>
+        <div class="multi">
+          <span>온라인 멀티 (시험판, 보류 중)</span>
+          <button id="btn-host" class="sub">방 만들기</button>
+          <div class="join"><input id="room-code" maxlength="4" placeholder="방 코드" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button id="btn-join">들어가기</button></div>
+        </div>
+      </div>
     </div>
   `;
   const $ = (id: string) => document.getElementById(id)!;
@@ -220,10 +233,19 @@ export async function startGame(app: HTMLElement) {
   // ---- 시작 화면: 혼자 하기 / 방 만들기 / 코드로 들어가기 ----
   const net = new Multiplayer(scene, world, player, weapons!, fx);
   const overlay = $('start-overlay');
+  // 조작법(? 버튼): 시작하고 잠깐 보였다가 숨김. 누르면 계속 보임 / 다시 누르면 숨김
+  let helpUntil = 0;
+  let helpPinned = false;
+  $('btn-help').onclick = () => {
+    const shown = helpPinned || performance.now() < helpUntil;
+    helpPinned = !shown;
+    helpUntil = 0;
+  };
   const codeInput = $('room-code') as HTMLInputElement;
   const urlRoom = cleanRoomCode(new URLSearchParams(location.search).get('room') ?? '');
   if (urlRoom) codeInput.value = urlRoom;
-  $('start-tap').textContent = '고르세요';
+  $('start-tap').textContent = '';
+  $('btn-info').onclick = () => ($('start-more').hidden = !$('start-more').hidden);
   $('lobby').hidden = false;
   // https가 아닌 주소(예: http://192.168...:5173)에서는 멀티 연결·마이크가 브라우저에서 막힘 → 바른 주소 안내
   if (!window.isSecureContext) {
@@ -246,6 +268,7 @@ export async function startGame(app: HTMLElement) {
     }
     fx.unlockAudio();
     overlay.remove();
+    helpUntil = performance.now() + 9000; // 처음 9초만 조작법 보여 주고 숨김 (? 버튼으로 다시)
     if (mode === 'ai') {
       // 술래 판: 더미 인형은 치우고 판 시작
       resetDummy();
@@ -286,6 +309,8 @@ export async function startGame(app: HTMLElement) {
   const chargeBar = chargeEl.firstElementChild as HTMLElement;
 
   function updateHud(now: number) {
+    $('hud-help').hidden = !(helpPinned || now < helpUntil);
+    $('hud-stats').hidden = round!.active && !move.showDebugHud; // 술래 판에서는 개발용 정보 숨김 (튜닝에서 켬)
     const v = player.body.linvel();
     $('st-state').textContent = stateNames[player.state];
     $('st-speed').textContent = Math.hypot(v.x, v.z).toFixed(1);
@@ -360,37 +385,90 @@ export async function startGame(app: HTMLElement) {
     }
   }
   /** 술래 판 HUD: 역할·남은 시간·생존자 수·다음 핑, 가운데 큰 글자, 몬스터 숨는 시간 어둡게 */
+  /** 유인원 얼굴 아이콘 (픽셀 느낌 SVG) */
+  const apeFace = (fur: string, face: string) =>
+    `<svg viewBox="0 0 32 32" shape-rendering="crispEdges"><circle cx="5" cy="15" r="4" fill="${fur}"/><circle cx="27" cy="15" r="4" fill="${fur}"/>` +
+    `<circle cx="16" cy="16" r="13" fill="${fur}"/><ellipse cx="16" cy="19" rx="9" ry="8" fill="${face}"/><rect x="8" y="10" width="16" height="4" rx="1" fill="${fur}"/>` +
+    `<rect x="10.5" y="14" width="3" height="3" fill="#111"/><rect x="18.5" y="14" width="3" height="3" fill="#111"/><rect x="13" y="20" width="6" height="2" fill="${fur}"/><rect x="12" y="24" width="8" height="1.5" fill="#3a2a1e"/></svg>`;
+  const FACE_SURVIVOR = apeFace('#5a3d2a', '#cfae86');
+  const FACE_MONSTER = apeFace('#6e1410', '#b0473a');
+  let facesKey = '';
+  let resultKey = '';
+  $('rd-result').addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).id === 'btn-next') round!.skipResult(performance.now());
+  });
+  $('rd-result').addEventListener('pointerdown', (e) => e.stopPropagation());
+
   function updateRoundHud(now: number) {
     const r = round!;
-    $('hud-round').hidden = !r.active;
+    $('hud-round').hidden = !r.active || r.phase === 'result';
+    $('monster-tint').hidden = !(r.active && r.iAmMonster);
     $('rd-dark').hidden = !(r.active && r.phase === 'hide' && r.iAmMonster);
     const center = $('rd-center');
     const notice = $('rd-notice');
+    const resultEl = $('rd-result');
     if (!r.active) {
       center.hidden = true;
       notice.hidden = true;
+      resultEl.hidden = true;
       return;
     }
     const left = Math.max(0, Math.ceil((r.phaseEnd - now) / 1000));
-    const mmss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    const roleEl = $('rd-role');
-    roleEl.textContent = r.iAmMonster ? `👹 너는 몬스터! (무기: ${weapons!.label}, R로 꺼내기)` : '🐒 너는 생존자 — 숨고 도망쳐!';
-    roleEl.className = `role ${r.iAmMonster ? 'monster' : 'survivor'}`;
-    const phaseName = { idle: '', intro: '곧 시작', hide: '숨는 시간', hunt: '사냥', result: '결과' }[r.phase];
-    $('rd-timer').textContent = `${r.roundNo}판 · ${phaseName} ${r.phase === 'result' ? '' : mmss}`;
+    const mmss = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+    // 위 가운데: 단계 · 큰 시간 · 생존자 얼굴 · 역할 띠
     const ping = r.phase === 'hunt' ? ` · 다음 핑 ${Math.max(0, Math.ceil((r.nextPingAt - now) / 1000))}초` : '';
+    const phaseName = { idle: '', intro: '곧 시작', hide: '숨는 시간', hunt: '사냥', result: '결과' }[r.phase];
+    $('rd-phase').textContent = `${r.roundNo}판 · ${phaseName}${ping}`;
+    $('rd-timer').textContent = mmss;
+    const survivors = r.survivors;
+    const key = survivors.map((p) => `${p.id}${p.life}`).join();
+    if (key !== facesKey) {
+      facesKey = key;
+      $('rd-faces').innerHTML = survivors
+        .map((p) => `<span class="face ${p.life}${p.isMe ? ' me' : ''}" title="${p.name}">${FACE_SURVIVOR}${p.life === 'dead' ? '<i class="x"></i>' : ''}</span>`)
+        .join('');
+    }
+    const roleEl = $('rd-role');
+    roleEl.innerHTML = r.iAmMonster ? `너는 몬스터 <small>무기: ${weapons!.label} · R</small>` : '너는 생존자 <small>숨고 도망쳐!</small>';
+    roleEl.className = `role ${r.iAmMonster ? 'monster' : 'survivor'}`;
     const me = r.me;
-    const myState = me.role === 'survivor' ? { free: '', caught: ' · 나: 잡힘!', down: ' · 나: 쓰러짐', dead: ' · 나: 죽음 (관전 중)' }[me.life] : '';
-    $('rd-info').textContent = `생존자 ${r.aliveCount}/${r.survivors.length}명 살아 있음${ping}${myState}`;
+    const myState = me.role === 'survivor' ? { free: '', caught: '잡혔어요!', down: '쓰러짐 — 곧 일어나요', dead: '죽음 — 몬스터 시점으로 관전 중' }[me.life] : '';
+    $('rd-info').textContent = `남은 생존자 ${r.aliveCount}/${survivors.length}${myState ? ' · ' + myState : ''}`;
     $('rd-dark-sec').textContent = `${left}초`;
 
+    // 가운데 큰 글자 (판 시작·숨는 시간)
     let big = '';
-    if (r.phase === 'intro') big = r.iAmMonster ? '이번 판 몬스터는… <b>나!</b>' : `이번 판 몬스터는… <b>${r.monster!.name}</b>`;
-    else if (r.phase === 'hide' && !r.iAmMonster) big = `숨어라! <b>${left}</b>초 뒤 몬스터가 풀려나요`;
-    else if (r.phase === 'result') big = `${r.resultText}<br/><small>${left}초 뒤 다음 판</small>`;
+    if (r.phase === 'intro') big = r.iAmMonster ? '이번 판 몬스터는…<br/><b>나!</b>' : `이번 판 몬스터는…<br/><b>${r.monster!.name}</b>`;
+    else if (r.phase === 'hide' && !r.iAmMonster) big = `숨어라!<br/><b>${left}</b>초 뒤 몬스터가 풀려나요`;
     center.hidden = !big;
     if (big) center.innerHTML = big;
-    center.classList.toggle('win', r.phase === 'result' && (r.monsterWon === r.iAmMonster));
+
+    // 결과 화면: 플레이어 카드
+    resultEl.hidden = r.phase !== 'result';
+    if (r.phase === 'result') {
+      const rk = `${r.roundNo}`;
+      if (rk !== resultKey) {
+        resultKey = rk;
+        const iWon = r.monsterWon === r.iAmMonster;
+        const rows = [...survivors, r.monster!]
+          .map((p) => {
+            const mon = p.role === 'monster';
+            const badge = mon ? '몬스터' : p.life === 'dead' ? '사망' : '생존';
+            const stat = mon ? `처치 ${p.kills}` : p.life === 'dead' ? p.deathReason : '살아남음';
+            return `<div class="res-row${mon ? ' monster' : ''}${p.life === 'dead' ? ' dead' : ''}${p.isMe ? ' me' : ''}">
+              <span class="face">${mon ? FACE_MONSTER : FACE_SURVIVOR}</span><span class="nm">${p.name}</span>
+              <span class="badge">${badge}</span><span class="stat">${stat}</span></div>`;
+          })
+          .join('');
+        resultEl.innerHTML = `<div class="res-panel">
+          <div class="res-head ${r.monsterWon ? 'lose' : 'win'}">${r.monsterWon ? '몬스터 승리' : '생존자 승리'}</div>
+          <div class="res-sub">${iWon ? '내가 이겼어요!' : '졌어요…'}</div>
+          ${rows}
+          <div class="res-foot"><button id="btn-next">다음 판 ▶</button><span id="res-left"></span></div></div>`;
+      }
+      const leftEl = document.getElementById('res-left');
+      if (leftEl) leftEl.textContent = `${left}초 뒤 자동으로`;
+    }
     notice.hidden = now > r.noticeUntil;
     if (!notice.hidden) notice.textContent = r.notice;
   }
@@ -451,7 +529,7 @@ export async function startGame(app: HTMLElement) {
     fpsFrames++;
     if (now - fpsSince >= 1000) {
       $('st-fps').textContent = String(Math.round((fpsFrames * 1000) / (now - fpsSince)));
-      $('st-fps-wrap').hidden = !move.showFps;
+      $('hud-fps').hidden = !move.showFps;
       fpsFrames = 0;
       fpsSince = now;
       const want = Math.min(window.devicePixelRatio, move.renderScale);

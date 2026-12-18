@@ -80,7 +80,7 @@ const defs = {
   pingToAll: { label: '소나 핑을 누가 보나 (0 = 몬스터만, 1 = 모두)', group: '술래 (AI 판)', min: 0, max: 1, step: 1, def: 0 },
   getUpMs: { label: '놓아준 뒤 다시 일어나기까지 (ms)', group: '술래 (AI 판)', min: 500, max: 10000, step: 100, def: 3000 },
   legLostScale: { label: '다리 하나 잃을 때 미는 힘 배율', group: '술래 (AI 판)', min: 0.2, max: 1, step: 0.05, def: 0.7 },
-  resultSeconds: { label: '결과 화면 시간 (초)', group: '술래 (AI 판)', min: 2, max: 20, step: 1, def: 6 },
+  resultSeconds: { label: '결과 화면 시간 (초)', group: '술래 (AI 판)', min: 2, max: 20, step: 1, def: 8 },
   monsterSize: { label: '몬스터 몸 크기 (생존자 대비 — 몸·팔 길이·충돌 모두)', group: '술래 (AI 판)', min: 1, max: 3, step: 0.1, def: 1.5 },
   aiSurvivorPushMs: { label: 'AI 생존자 팔 미는 간격 (ms, 작을수록 빠름)', group: '술래 (AI 판)', min: 120, max: 600, step: 10, def: 250 },
   aiMonsterPushMs: { label: 'AI 몬스터 팔 미는 간격 (ms, 작을수록 빠름)', group: '술래 (AI 판)', min: 120, max: 600, step: 10, def: 190 },
@@ -151,6 +151,7 @@ const defs = {
   // ---- 화면 (성능) ----
   renderScale: { label: '화질 (화면 해상도 배율, 낮을수록 빠름·흐림. iPad 레티나는 최대 2)', group: '화면', min: 0.5, max: 2, step: 0.25, def: 1.25 },
   showFps: { label: 'FPS 표시 (0=끔 / 1=켬)', group: '화면', min: 0, max: 1, step: 1, def: 1 },
+  showDebugHud: { label: '개발용 정보 (상태·속도·높이·손·무기) 표시 (0=끔 / 1=켬, 연습장은 항상 켬)', group: '화면', min: 0, max: 1, step: 1, def: 0 },
 
   // ---- 소리 · 분위기 (7단계) ----
   ambienceVolume: { label: '배경음 (형광등 윙윙·지직) 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.6 },

@@ -47,6 +47,8 @@ export interface Participant {
   /** 아무도 안 쥐고 있게 된 시각 (일어나기 계산) */
   releasedAt: number;
   deathReason: string;
+  /** 이번 판에 처치한 수 (몬스터) — 결과 화면용 */
+  kills: number;
   // ---- AI 판단 ----
   goal: THREE.Vector3 | null;
   nextThink: number;
@@ -178,6 +180,7 @@ export class Round {
       dollUsed: false,
       releasedAt: 0,
       deathReason: '',
+      kills: 0,
       goal: null,
       nextThink: 0,
       lastSeen: null,
@@ -325,6 +328,7 @@ export class Round {
       p.life = 'free';
       p.dollUsed = false;
       p.deathReason = '';
+      p.kills = 0;
       p.goal = null;
       p.lastSeen = null;
       p.fleeing = false;
@@ -446,6 +450,7 @@ export class Round {
     if (!this.active || p.role !== 'survivor' || p.life === 'dead') return;
     p.life = 'dead';
     p.deathReason = reason;
+    if (this.monster) this.monster.kills++;
     this.say(p.isMe ? `죽었어요 (${reason}) — 몬스터 시점으로 관전` : `${p.name} 처치됨 (${reason})`, 2500);
   }
 
@@ -465,6 +470,11 @@ export class Round {
   private say(text: string, ms: number) {
     this.notice = text;
     this.noticeUntil = performance.now() + ms;
+  }
+
+  /** 결과 화면에서 "다음 판" 버튼: 바로 다음 판으로 */
+  skipResult(now: number) {
+    if (this.phase === 'result') this.phaseEnd = now;
   }
 
   // ------------------------------------------------------------------ 매 물리 단계
