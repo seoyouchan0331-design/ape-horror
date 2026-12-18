@@ -142,7 +142,7 @@ interface Attach {
   joint: RAPIER.ImpulseJoint;
 }
 
-type Seg = [THREE.Vector3, THREE.Vector3];
+export type Seg = [THREE.Vector3, THREE.Vector3];
 
 const v3 = (v: { x: number; y: number; z: number }) => new THREE.Vector3(v.x, v.y, v.z);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -177,6 +177,13 @@ export class WeaponSystem {
   private lastHitAt = new Map<Part, { at: number; strong: boolean }>();
   private clock = 0;
   private lastSwoosh = -1e9;
+  /**
+   * 판정 직전에 부름: 무기가 이번 단계에 지나간 구간(지난 위치 → 지금 위치)과 무기 머리 속도.
+   * 술래 판에서 달리는 생존자 몸에 맞으면 그 자리에서 인형으로 바꿔서, 같은 판정에 바로 맞게 함 (round.ts)
+   */
+  beforeJudge: (prev: Seg, now: Seg, speed: number) => void = () => {};
+  /** 깊이 자동 맞춤에 쓸 인형 말고 다른 목표 위치 (달리는 생존자 몸) */
+  extraTargets: () => THREE.Vector3[] = () => [];
   /** 이번 한 번의 휘두름에서 이미 관절을 잘랐는지 — 한 번에 하나만 자름 (멈추거나 손 떼면 초기화) */
   private strokeCut = false;
 
@@ -381,9 +388,13 @@ export class WeaponSystem {
     const maxD = move.armReach + this.def.headAt + 0.3;
     let best: number | null = null;
     let bestLat = move.weaponLockRange;
-    for (const p of this.allParts()) {
-      if (p === this.impaled?.part || p === this.clamped?.part) continue;
-      const c = v3(p.body.translation());
+    const targets = [
+      ...this.allParts()
+        .filter((p) => p !== this.impaled?.part && p !== this.clamped?.part)
+        .map((p) => v3(p.body.translation())),
+      ...this.extraTargets(),
+    ];
+    for (const c of targets) {
       const d = c.clone().sub(sh);
       const ahead = d.dot(fwd);
       if (ahead < 0.25 || d.length() > maxD) continue;
@@ -445,7 +456,10 @@ export class WeaponSystem {
 
     // 4) 판정: 지난 단계 → 지금 무기 위치 사이를 훑음
     const seg = this.whole(h);
-    if (this.prevSeg) this.judge(this.prevSeg, seg, dt);
+    if (this.prevSeg) {
+      this.beforeJudge(this.prevSeg, seg, this.headSpeed);
+      this.judge(this.prevSeg, seg, dt);
+    }
     this.prevSeg = seg;
   }
 

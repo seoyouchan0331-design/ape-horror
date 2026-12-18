@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
-import { Player, type PlayerFeedback, type Side } from './player';
+import { Player, HALF, RADIUS, type PlayerFeedback, type Side } from './player';
 import { ApeDriver } from './apeAI';
 import { Ragdoll, type Part } from './ragdoll';
-import { WEAPON_KINDS, buildWeaponMesh, type WeaponKind, type WeaponSystem } from './weapons';
+import { WEAPON_KINDS, buildWeaponMesh, type Seg, type WeaponKind, type WeaponSystem } from './weapons';
 import type { Feedback } from './feedback';
 import type { Prop } from './props';
 import type { Hand } from './hand';
@@ -102,6 +102,7 @@ export class Round {
 
   constructor(private d: RoundDeps) {
     this.meP = this.makeParticipant(0, '나', true, d.me);
+    this.hookWeapons();
     // 소나 핑 표시: 벽 너머로도 보이는 빨간 기둥 (깊이 검사 끔)
     const geo = new THREE.CylinderGeometry(0.35, 0.35, 7, 10, 1, true).translate(0, 3.5, 0);
     for (let i = 0; i < 10; i++) {
@@ -178,6 +179,40 @@ export class Round {
     });
     p.doll.setActive(false);
     return p;
+  }
+
+  /** 무기와 연결: 내가 몬스터일 때 달리는 생존자도 무기로 맞음 (사용자 결정 2026-12-18) */
+  private hookWeapons() {
+    const w = this.d.weapons;
+    w.extraTargets = () =>
+      this.iAmMonster && this.phase === 'hunt' ? this.survivors.filter((p) => p.life === 'free').map((p) => this.posOf(p)) : [];
+    w.beforeJudge = (prev, now, speed) => this.weaponVsRunners(prev, now, speed);
+  }
+
+  /**
+   * 무기가 지나간 구간이 자유로운 생존자 몸(캡슐)을 지나가면 → 그 자리에서 인형으로 바꿈.
+   * 바로 이어서 무기 판정이 그 인형에 대해 이루어지므로, 세기·부위 판정은 잡힌 생존자와 똑같음.
+   */
+  private weaponVsRunners(prev: Seg, now: Seg, speed: number) {
+    if (!this.iAmMonster || this.phase !== 'hunt' || speed < move.slashMinSpeed) return;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 3; i++) {
+      const a = prev[0].clone().lerp(now[0], i / 3);
+      const b = prev[1].clone().lerp(now[1], i / 3);
+      for (let j = 0; j <= 5; j++) pts.push(a.clone().lerp(b, j / 5));
+    }
+    for (const p of this.survivors) {
+      if (p.life !== 'free') continue;
+      const c = this.posOf(p);
+      const inside = pts.some((q) => {
+        const dy = THREE.MathUtils.clamp(q.y - c.y, -HALF, HALF);
+        return q.distanceTo(new THREE.Vector3(c.x, c.y + dy, c.z)) <= RADIUS + 0.05;
+      });
+      if (!inside) continue;
+      this.toDoll(p);
+      p.releasedAt = performance.now(); // 맞고 쓰러짐 → getUpMs 뒤 살아 있으면 일어남
+      p.life = 'down';
+    }
   }
 
   /** AI 수만큼 유인원 준비 (모자라면 새로 만들고, 남으면 꺼 둠) */
