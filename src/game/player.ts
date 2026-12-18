@@ -1,0 +1,505 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { move } from '../config/movement';
+
+/** 몸 충돌체 (캡슐): 반지름, 원통 절반 높이 → 전체 키 약 1.2m */
+export const RADIUS = 0.35;
+export const HALF = 0.25;
+
+const UP = new THREE.Vector3(0, 1, 0);
+const APE = { dark: 0x5e3a2e, mid: 0x7a4a38, skin: 0xd4a27c };
+
+export type Side = 'left' | 'right';
+export type Surface = 'ground' | 'wall';
+export type MoveState = 'ground' | 'air' | 'wall';
+
+/** 손맛 피드백(소리·먼지·흔들림)을 받는 쪽. 판정 로직과 연출을 분리해 둔다. */
+export interface PlayerFeedback {
+  plant(point: THREE.Vector3, kind: Surface, strength: number): void;
+  beat(combo: number): void;
+  stagger(): void;
+  jump(power: number): void;
+  whiff(): void;
+}
+
+interface Arm {
+  side: Side;
+  held: boolean;
+  planted: boolean;
+  kind: Surface;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  hand: THREE.Vector3;
+  armMesh: THREE.Mesh;
+  handMesh: THREE.Mesh;
+}
+
+const tmpV = new THREE.Vector3();
+const tmpV2 = new THREE.Vector3();
+
+export class Player {
+  readonly body: RAPIER.RigidBody;
+  readonly root = new THREE.Group();
+  private arms: Record<Side, Arm>;
+
+  facing = Math.PI; // 처음엔 -z(벽 쪽)를 봄
+  grounded = false;
+  state: MoveState = 'ground';
+
+  // 리듬
+  combo = 0;
+  lastInterval = 0;
+  private prevInterval = 0;
+  private lastPushTime = -1e9;
+  private lastPushSide: Side | null = null;
+  staggerUntil = 0;
+
+  // 점프
+  chargeStart: number | null = null;
+
+  private moveDir = new THREE.Vector3();
+  private mantleDir = new THREE.Vector3();
+  private mantleGoal = new THREE.Vector3();
+  private mantleUntil = 0;
+  // 몸보다 작은 구로 바닥을 검사 (벽에 붙어 있을 때 벽을 바닥으로 착각하지 않게)
+  private shapeBall = new RAPIER.Ball(RADIUS * 0.8);
+
+  constructor(
+    private world: RAPIER.World,
+    scene: THREE.Scene,
+    spawn: THREE.Vector3,
+    private fx: PlayerFeedback,
+  ) {
+    this.body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(spawn.x, spawn.y, spawn.z)
+        .lockRotations()
+        .setCcdEnabled(true),
+    );
+    world.createCollider(
+      RAPIER.ColliderDesc.capsule(HALF, RADIUS)
+        .setFriction(0)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setDensity(1),
+      this.body,
+    );
+
+    this.buildMesh();
+    scene.add(this.root);
+
+    const mkArm = (side: Side): Arm => {
+      const armMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.1, 1, 6).translate(0, 0.5, 0),
+        new THREE.MeshStandardMaterial({ color: APE.mid, flatShading: true }),
+      );
+      const handMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.17, 0.12, 0.19),
+        new THREE.MeshStandardMaterial({ color: APE.skin, flatShading: true }),
+      );
+      scene.add(armMesh, handMesh);
+      return {
+        side,
+        held: false,
+        planted: false,
+        kind: 'ground',
+        point: new THREE.Vector3(),
+        normal: new THREE.Vector3(),
+        hand: spawn.clone(),
+        armMesh,
+        handMesh,
+      };
+    };
+    this.arms = { left: mkArm('left'), right: mkArm('right') };
+  }
+
+  private buildMesh() {
+    const mat = (color: number) => new THREE.MeshStandardMaterial({ color, flatShading: true });
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(RADIUS * 0.95, HALF * 2, 3, 7), mat(APE.mid));
+    torso.position.y = -0.05;
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.42, 0.1), mat(APE.skin));
+    belly.position.set(0, -0.05, RADIUS * 0.85);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.38), mat(APE.dark));
+    head.position.set(0, 0.5, 0.02);
+    const face = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.06), mat(APE.skin));
+    face.position.set(0, 0.47, 0.21);
+    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.02), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+    eyes.position.set(0, 0.53, 0.245);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.1), mat(APE.skin));
+      ear.position.set(sx * 0.24, 0.52, 0);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.26, 0.16), mat(APE.dark));
+      leg.position.set(sx * 0.14, -0.48, 0);
+      this.root.add(ear, leg);
+    }
+    this.root.add(torso, belly, head, face, eyes);
+  }
+
+  // ------------------------------------------------------------------ 입력
+
+  /** 밀 방향 = 카메라가 바라보는 수평 방향 (월드 기준, 길이 1) */
+  setMoveDir(dir: THREE.Vector3) {
+    this.moveDir.copy(dir);
+  }
+
+  forward(out = new THREE.Vector3()) {
+    return out.set(Math.sin(this.facing), 0, Math.cos(this.facing));
+  }
+
+  private pushDir(out: THREE.Vector3) {
+    return this.moveDir.lengthSq() > 0 ? out.copy(this.moveDir) : this.forward(out);
+  }
+
+  /** Q(왼팔) / E(오른팔) 누름 */
+  pressArm(side: Side, now: number) {
+    const arm = this.arms[side];
+    const other = this.arms[side === 'left' ? 'right' : 'left'];
+    if (arm.held) return;
+    arm.held = true;
+    if (other.held) this.chargeStart = now; // 두 손 같이 누름 → 점프 모으기 시작
+
+    const pos = this.body.translation();
+    const dir = this.pushDir(new THREE.Vector3());
+
+    // 1) 벽 확인: 이미 벽을 짚은 손이 있으면 그 벽 쪽으로, 아니면 이동 방향으로
+    const wallArm = this.plantedWallArm();
+    const wallDir = wallArm ? tmpV2.copy(wallArm.normal).negate() : dir;
+    const wall = this.rayHit(tmpV.set(pos.x, pos.y + 0.15, pos.z), wallDir, RADIUS + move.wallReach);
+    if (wall && Math.abs(wall.normal.y) < 0.5) {
+      this.plant(arm, 'wall', wall.point, wall.normal);
+      const scale = this.rhythm(side, now);
+      this.wallPush(wall.point, wall.normal, dir, scale);
+      this.fx.plant(wall.point, 'wall', scale);
+      return;
+    }
+
+    // 2) 바닥 확인: 손 짚을 위치(몸 앞) 아래로 광선
+    if (this.grounded) {
+      const reach = tmpV.set(pos.x, pos.y, pos.z).addScaledVector(dir, move.handReach);
+      const ground = this.rayHit(reach, tmpV2.set(0, -1, 0), 1.2);
+      const point = ground ? ground.point : new THREE.Vector3(pos.x, pos.y - HALF - RADIUS, pos.z);
+      this.plant(arm, 'ground', point, ground ? ground.normal : UP.clone());
+      const scale = this.rhythm(side, now);
+      this.groundPush(dir, scale);
+      this.fx.plant(point, 'ground', scale);
+      return;
+    }
+
+    // 3) 공중: 허공을 휘저음
+    this.fx.whiff();
+  }
+
+  /** Q / E 뗌 */
+  releaseArm(side: Side, now: number) {
+    const arm = this.arms[side];
+    if (!arm.held) return;
+    if (this.chargeStart !== null) {
+      const held = now - this.chargeStart;
+      this.chargeStart = null;
+      if (held >= move.jumpMinChargeMs) this.jump(held);
+    }
+    arm.held = false;
+    arm.planted = false;
+  }
+
+  /** 점프 모으기 진행도 0~1 (HUD용), 모으는 중이 아니면 -1 */
+  chargeProgress(now: number) {
+    if (this.chargeStart === null) return -1;
+    const held = now - this.chargeStart;
+    if (held < move.jumpMinChargeMs) return -1;
+    return Math.min(1, (held - move.jumpMinChargeMs) / Math.max(1, move.jumpMaxChargeMs - move.jumpMinChargeMs));
+  }
+
+  get multiplier() {
+    return move.rhythmEnabled ? 1 + this.combo * move.rhythmMultStep : 1;
+  }
+
+  isStaggering(now: number) {
+    return now < this.staggerUntil;
+  }
+
+  // ------------------------------------------------------------------ 판정
+
+  /** 리듬 판정 후 이번 밀기의 추진력 배율을 돌려줌 */
+  private rhythm(side: Side, now: number): number {
+    const interval = now - this.lastPushTime;
+    if (!move.rhythmEnabled) {
+      // 리듬 꺼짐: 누를 때마다 똑같은 힘으로 나감
+      this.combo = 0;
+      this.lastInterval = this.lastPushSide === null ? 0 : interval;
+      this.lastPushTime = now;
+      this.lastPushSide = side;
+      return 1;
+    }
+    const alternated = this.lastPushSide !== null && this.lastPushSide !== side;
+
+    if (this.lastPushSide === null || interval > move.rhythmMaxMs) {
+      // 멈췄다가 새로 시작: 조용히 초기화
+      this.combo = 0;
+      this.prevInterval = 0;
+    } else if (!alternated || interval < move.rhythmMinMs) {
+      // 같은 손 연속 / 너무 빠른 헛손질
+      this.breakRhythm(now);
+    } else {
+      if (this.prevInterval > 0) {
+        const off = Math.abs(interval - this.prevInterval) / this.prevInterval;
+        if (off <= move.rhythmTolerance) {
+          this.combo = Math.min(this.combo + 1, move.rhythmMaxCombo);
+          this.fx.beat(this.combo);
+        } else {
+          this.breakRhythm(now);
+        }
+      }
+      this.prevInterval = interval;
+    }
+    this.lastInterval = this.lastPushSide === null ? 0 : interval;
+    this.lastPushTime = now;
+    this.lastPushSide = side;
+    return this.multiplier * (this.isStaggering(now) ? move.staggerPushScale : 1);
+  }
+
+  private breakRhythm(now: number) {
+    if (this.combo >= move.staggerMinCombo && move.staggerMs > 0) {
+      this.staggerUntil = now + move.staggerMs;
+      this.fx.stagger();
+    }
+    this.combo = 0;
+    this.prevInterval = 0;
+  }
+
+  private groundPush(dir: THREE.Vector3, scale: number) {
+    const v = this.body.linvel();
+    const h = new THREE.Vector3(v.x, 0, v.z);
+    const before = h.length();
+    h.addScaledVector(dir, move.pushImpulse * scale);
+    const cap = move.maxGroundSpeed * this.multiplier;
+    const after = h.length();
+    // 최고 속도를 넘으면 더 빨라지지는 않게 (원래 속도가 더 빨랐으면 그 속도는 유지)
+    if (after > cap && after > before) h.setLength(Math.max(cap, before));
+    this.body.setLinvel({ x: h.x, y: v.y, z: h.z }, true);
+  }
+
+  private wallPush(wallPoint: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3, scale: number) {
+    const pos = this.body.translation();
+    const v = this.body.linvel();
+    const into = tmpV.copy(normal).negate();
+    into.y = 0;
+    into.normalize();
+
+    // 벽 꼭대기 찾기: 벽 안쪽 살짝 위에서 아래로 광선 → 손이 닿는 높이에 윗면이 있으면 넘어가기
+    const reachUp = move.armLength + 0.1;
+    const probe = new THREE.Vector3().copy(wallPoint).addScaledVector(into, 0.25);
+    probe.y = pos.y + reachUp;
+    const top = this.rayHit(probe, new THREE.Vector3(0, -1, 0), reachUp + HALF + RADIUS);
+    if (top && top.normal.y > 0.7) {
+      // 발이 윗면보다 조금 높아지는 데 필요한 속도 (v = √(2gh))
+      const feetY = pos.y - HALF - RADIUS;
+      const h = Math.max(0, top.point.y - feetY + 0.2);
+      const vy = Math.max(move.ledgeBoostUp, Math.sqrt(2 * move.gravity * h));
+      this.body.setLinvel(
+        { x: into.x * move.ledgeBoostForward, y: Math.max(v.y, vy), z: into.z * move.ledgeBoostForward },
+        true,
+      );
+      // 벽에 막혀 앞 속도가 사라지지 않도록, 넘어가는 동안 계속 앞으로 밀어 줌
+      this.mantleDir.copy(into);
+      this.mantleGoal.copy(wallPoint).addScaledVector(into, RADIUS + 0.2);
+      this.mantleUntil = performance.now() + 700;
+      for (const a of Object.values(this.arms)) if (a.kind === 'wall') a.planted = false;
+      return;
+    }
+
+    // 벽을 따라 옆으로 가는 성분 (A/D)
+    const side = tmpV2.copy(dir).addScaledVector(into, -dir.dot(into));
+    side.y = 0;
+    const lateral = side.multiplyScalar(move.pushImpulse * 0.5 * scale);
+    this.body.setLinvel(
+      {
+        x: v.x * 0.3 + lateral.x + into.x * 0.4,
+        y: Math.max(v.y, move.climbImpulse * scale),
+        z: v.z * 0.3 + lateral.z + into.z * 0.4,
+      },
+      true,
+    );
+  }
+
+  private jump(heldMs: number) {
+    const t = THREE.MathUtils.clamp(
+      (heldMs - move.jumpMinChargeMs) / Math.max(1, move.jumpMaxChargeMs - move.jumpMinChargeMs),
+      0,
+      1,
+    );
+    const up = THREE.MathUtils.lerp(move.jumpUpMin, move.jumpUpMax, t);
+    const wallArm = this.plantedWallArm();
+    const v = this.body.linvel();
+
+    if (wallArm) {
+      // 벽 점프: 벽에서 밀려나며 위로
+      const away = wallArm.normal.clone();
+      away.y = 0;
+      away.normalize().multiplyScalar(move.wallJumpAway * (0.5 + 0.5 * t));
+      this.body.setLinvel({ x: away.x, y: up, z: away.z }, true);
+    } else if (this.grounded) {
+      const dir = this.pushDir(new THREE.Vector3());
+      const fwd = THREE.MathUtils.lerp(move.jumpForwardMin, move.jumpForwardMax, t);
+      const h = new THREE.Vector3(v.x, 0, v.z).addScaledVector(dir, fwd);
+      this.body.setLinvel({ x: h.x, y: up, z: h.z }, true);
+    } else {
+      return;
+    }
+    for (const a of Object.values(this.arms)) a.planted = false;
+    this.grounded = false;
+    this.fx.jump(t);
+  }
+
+  private plant(arm: Arm, kind: Surface, point: THREE.Vector3, normal: THREE.Vector3) {
+    arm.planted = true;
+    arm.kind = kind;
+    arm.point.copy(point);
+    arm.normal.copy(normal);
+  }
+
+  private plantedWallArm(): Arm | undefined {
+    return Object.values(this.arms).find((a) => a.planted && a.kind === 'wall');
+  }
+
+  private rayHit(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number) {
+    const ray = new RAPIER.Ray({ x: origin.x, y: origin.y, z: origin.z }, { x: dir.x, y: dir.y, z: dir.z });
+    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, undefined, undefined, this.body);
+    if (!hit) return null;
+    const p = ray.pointAt(hit.timeOfImpact);
+    return {
+      point: new THREE.Vector3(p.x, p.y, p.z),
+      normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
+    };
+  }
+
+  // ------------------------------------------------------------------ 매 물리 단계
+
+  fixedUpdate(dt: number, now: number) {
+    const pos = this.body.translation();
+    const v = this.body.linvel();
+
+    // 바닥 판정: 작은 구를 아래로 쓸어 봄 (모서리에서도 잘 잡히게)
+    const hit = this.world.castShape(
+      pos,
+      { x: 0, y: 0, z: 0, w: 1 },
+      { x: 0, y: -1, z: 0 },
+      this.shapeBall,
+      0,
+      HALF + RADIUS * 0.2 + 0.12,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      this.body,
+    );
+    this.grounded = !!hit && hit.normal1.y > 0.5 && v.y < 3;
+
+    // 손이 너무 멀어지면 자동으로 떨어짐
+    for (const arm of Object.values(this.arms)) {
+      if (!arm.planted) continue;
+      const shoulder = this.shoulderWorld(arm.side, tmpV);
+      const limit = arm.kind === 'wall' ? move.armLength + 0.4 : move.armLength;
+      if (shoulder.distanceTo(arm.point) > limit) arm.planted = false;
+    }
+
+    const wallArm = this.plantedWallArm();
+    this.state = wallArm ? 'wall' : this.grounded ? 'ground' : 'air';
+    this.body.setGravityScale(wallArm ? move.wallHangGravity : 1, true);
+
+    // 마찰 / 공기 저항 (수평만)
+    // 점프를 모으는 동안(Q+E 꾹)은 땅 마찰 대신 공중 저항만 → 달리던 속도를 유지한 채 점프
+    const charging = this.chargeStart !== null && now - this.chargeStart >= move.jumpMinChargeMs;
+    const drag = this.grounded && !charging ? move.groundDrag : move.airDrag;
+    const k = Math.exp(-drag * dt);
+    let vx = v.x * k;
+    let vz = v.z * k;
+
+    // 벽 끝 넘어가는 중: 앞으로 계속 밀기 (윗면에 올라서면 끝)
+    if (now < this.mantleUntil) {
+      // 몸 중심이 벽 윗면 안쪽(목표 지점)을 지나면 끝: 넘어가서 반대편으로 떨어지지 않게
+      const passed =
+        (pos.x - this.mantleGoal.x) * this.mantleDir.x + (pos.z - this.mantleGoal.z) * this.mantleDir.z >= 0;
+      if (passed || (this.grounded && v.y <= 0.5)) {
+        this.mantleUntil = 0;
+        if (passed) {
+          vx = this.mantleDir.x * 0.5;
+          vz = this.mantleDir.z * 0.5;
+        }
+      } else {
+        vx = this.mantleDir.x * move.ledgeBoostForward;
+        vz = this.mantleDir.z * move.ledgeBoostForward;
+      }
+    }
+    this.body.setLinvel({ x: vx, y: v.y, z: vz }, true);
+
+    // 리듬 시간 초과 → 조용히 초기화
+    if (now - this.lastPushTime > move.rhythmMaxMs) {
+      this.combo = 0;
+      this.prevInterval = 0;
+    }
+
+    // 바라보는 방향
+    let target: number | null = null;
+    if (wallArm) target = Math.atan2(-wallArm.normal.x, -wallArm.normal.z);
+    else if (vx * vx + vz * vz > 0.5) target = Math.atan2(vx, vz);
+    else if (this.moveDir.lengthSq() > 0) target = Math.atan2(this.moveDir.x, this.moveDir.z);
+    if (target !== null) {
+      let d = target - this.facing;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.facing += d * (1 - Math.exp(-move.turnSpeed * dt));
+    }
+  }
+
+  respawn(p: THREE.Vector3) {
+    this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    for (const a of Object.values(this.arms)) a.planted = false;
+    this.combo = 0;
+  }
+
+  // ------------------------------------------------------------------ 화면
+
+  private shoulderWorld(side: Side, out: THREE.Vector3) {
+    return this.root.localToWorld(out.set(side === 'left' ? 0.3 : -0.3, 0.22, 0.05));
+  }
+
+  render(dt: number, now: number) {
+    const p = this.body.translation();
+    this.root.position.set(p.x, p.y, p.z);
+    this.root.rotation.set(0, this.facing, 0);
+    // 비틀거림: 몸이 좌우로 휘청
+    const stag = Math.max(0, this.staggerUntil - now) / Math.max(1, move.staggerMs);
+    this.root.rotation.z = Math.sin(now * 0.025) * 0.35 * stag;
+    // 숨는/웅크린 느낌: 밀 때 살짝 앞으로 숙임
+    const v = this.body.linvel();
+    this.root.rotation.x = Math.min(0.35, Math.hypot(v.x, v.z) * 0.04);
+    this.root.updateMatrixWorld();
+
+    const target = new THREE.Vector3();
+    for (const arm of Object.values(this.arms)) {
+      const sx = arm.side === 'left' ? 1 : -1;
+      if (arm.planted) {
+        target.copy(arm.point);
+      } else if (arm.held) {
+        // 짚을 곳이 없을 때: 앞으로 허우적
+        this.root.localToWorld(target.set(sx * 0.3, 0.05, 0.85));
+      } else if (this.state === 'air') {
+        this.root.localToWorld(target.set(sx * 0.65, 0.15, 0.15));
+      } else {
+        // 평소: 주먹으로 바닥 짚고 선 자세
+        this.root.localToWorld(target.set(sx * 0.45, -HALF - RADIUS + 0.06, 0.3));
+      }
+      if (arm.planted) arm.hand.copy(target);
+      else arm.hand.lerp(target, 1 - Math.exp(-16 * dt));
+
+      const shoulder = this.shoulderWorld(arm.side, new THREE.Vector3());
+      const d = tmpV.copy(arm.hand).sub(shoulder);
+      const len = Math.max(0.01, d.length());
+      arm.armMesh.position.copy(shoulder);
+      arm.armMesh.quaternion.setFromUnitVectors(UP, d.normalize());
+      arm.armMesh.scale.set(1, len, 1);
+      arm.handMesh.position.copy(arm.hand);
+      arm.handMesh.quaternion.copy(this.root.quaternion);
+    }
+  }
+}

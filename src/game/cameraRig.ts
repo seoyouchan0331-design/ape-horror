@@ -1,0 +1,81 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { move } from '../config/movement';
+
+/**
+ * 3인칭 어깨 뒤 카메라 (기획서 1장).
+ * 두 손가락 드래그(iPad) 또는 화살표 키(PC 디버그)로 돌린다.
+ * 벽에 가려지면 앞으로 당겨진다.
+ */
+export class CameraRig {
+  readonly camera = new THREE.PerspectiveCamera(65, 1, 0.05, 120);
+  yaw = 0;
+  pitch = 0.28;
+  private pivot = new THREE.Vector3();
+  private first = true;
+
+  constructor(private world: RAPIER.World, private exclude: RAPIER.RigidBody) {}
+
+  /** 카메라가 보는 수평 앞 방향 */
+  forward(out = new THREE.Vector3()) {
+    return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+  }
+
+  right(out = new THREE.Vector3()) {
+    return out.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+  }
+
+  rotate(dYaw: number, dPitch: number) {
+    this.yaw += dYaw;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dPitch, -0.6, 1.25);
+  }
+
+  update(dt: number, target: THREE.Vector3, shake: number, speed = 0) {
+    // 속도감: 빠를수록 시야각이 넓어짐
+    const fov = 65 + move.speedFovBoost * Math.min(1, speed / Math.max(0.1, move.speedFovAt));
+    if (Math.abs(this.camera.fov - fov) > 0.05) {
+      this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-6 * dt));
+      this.camera.updateProjectionMatrix();
+    }
+
+    const right = this.right();
+    const desiredPivot = target.clone().add(new THREE.Vector3(0, 0.45, 0)).addScaledVector(right, move.cameraShoulder);
+    if (this.first) {
+      this.pivot.copy(desiredPivot);
+      this.first = false;
+    } else {
+      this.pivot.lerp(desiredPivot, 1 - Math.exp(-18 * dt));
+    }
+
+    const off = new THREE.Vector3(
+      Math.sin(this.yaw) * Math.cos(this.pitch),
+      Math.sin(this.pitch),
+      Math.cos(this.yaw) * Math.cos(this.pitch),
+    );
+    off.y += (move.cameraHeight - 0.45) / Math.max(0.1, move.cameraDistance);
+    off.normalize();
+
+    // 벽에 막히면 카메라를 앞으로 당김
+    let dist = move.cameraDistance;
+    const ray = new RAPIER.Ray(
+      { x: this.pivot.x, y: this.pivot.y, z: this.pivot.z },
+      { x: off.x, y: off.y, z: off.z },
+    );
+    const hit = this.world.castRay(ray, dist, true, undefined, undefined, undefined, this.exclude);
+    if (hit) dist = Math.max(0.3, hit.timeOfImpact - 0.2);
+
+    this.camera.position.copy(this.pivot).addScaledVector(off, dist);
+    if (shake > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * shake;
+      this.camera.position.y += (Math.random() - 0.5) * shake;
+    }
+    const look = this.pivot.clone().addScaledVector(this.forward(), 1.5);
+    look.y += 0.1;
+    this.camera.lookAt(look);
+  }
+
+  resize(w: number, h: number) {
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+}

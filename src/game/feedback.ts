@@ -1,0 +1,138 @@
+import * as THREE from 'three';
+import { move } from '../config/movement';
+import type { PlayerFeedback, Surface } from './player';
+
+interface Dust {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  vel: THREE.Vector3;
+  life: number;
+}
+
+/**
+ * 손맛 피드백 (기획서 4장): "턱" 소리, 먼지 이펙트, 박자 맞을 때 화면 흔들림.
+ * 판정 로직(player.ts)과 분리된 연출 전용.
+ */
+export class Feedback implements PlayerFeedback {
+  /** 현재 화면 흔들림 세기 (카메라가 읽어감) */
+  shake = 0;
+  private audio: AudioContext | null = null;
+  private noise: AudioBuffer | null = null;
+  private dust: Dust[] = [];
+  private nextDust = 0;
+
+  constructor(scene: THREE.Scene) {
+    const geo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    for (let i = 0; i < 48; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x9fb8b0, transparent: true, opacity: 0, depthWrite: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.dust.push({ mesh, mat, vel: new THREE.Vector3(), life: 0 });
+    }
+  }
+
+  /** 사파리는 터치 이후에만 소리를 낼 수 있음 → 시작 화면 탭에서 호출 */
+  unlockAudio() {
+    if (!this.audio) {
+      this.audio = new AudioContext();
+      const len = Math.floor(this.audio.sampleRate * 0.4);
+      this.noise = this.audio.createBuffer(1, len, this.audio.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    void this.audio.resume();
+  }
+
+  get audioRunning() {
+    return this.audio?.state === 'running';
+  }
+
+  // ---------------------------------------------------------------- 소리
+
+  private noiseHit(freq: number, dur: number, vol: number, type: BiquadFilterType = 'lowpass') {
+    const a = this.audio;
+    if (!a || !this.noise || a.state !== 'running' || vol <= 0) return;
+    const src = a.createBufferSource();
+    src.buffer = this.noise;
+    const filter = a.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    const g = a.createGain();
+    g.gain.setValueAtTime(vol, a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + dur);
+    src.connect(filter).connect(g).connect(a.destination);
+    src.start();
+    src.stop(a.currentTime + dur + 0.02);
+  }
+
+  private tone(f0: number, f1: number, dur: number, vol: number) {
+    const a = this.audio;
+    if (!a || a.state !== 'running' || vol <= 0) return;
+    const osc = a.createOscillator();
+    osc.frequency.setValueAtTime(f0, a.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(f1, a.currentTime + dur);
+    const g = a.createGain();
+    g.gain.setValueAtTime(vol, a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + dur);
+    osc.connect(g).connect(a.destination);
+    osc.start();
+    osc.stop(a.currentTime + dur + 0.02);
+  }
+
+  // ---------------------------------------------------------------- 이벤트
+
+  plant(point: THREE.Vector3, kind: Surface, strength: number) {
+    const v = move.thumpVolume * Math.min(1.4, 0.6 + strength * 0.4);
+    // "턱": 낮은 쿵 + 짧은 먼지 소리
+    this.tone(kind === 'wall' ? 160 : 110, 45, 0.12, v * 0.7);
+    this.noiseHit(kind === 'wall' ? 900 : 600, 0.09, v * 0.5);
+    this.spawnDust(point, kind === 'wall' ? 4 : 6);
+  }
+
+  beat(combo: number) {
+    this.shake = Math.max(this.shake, move.shakeOnBeat * (0.7 + combo * 0.08));
+    // 박자가 맞으면 연속 수에 따라 살짝 높아지는 딸깍
+    this.tone(500 + combo * 60, 480 + combo * 60, 0.05, move.thumpVolume * 0.12);
+  }
+
+  stagger() {
+    this.shake = Math.max(this.shake, move.shakeOnBeat * 2.5);
+    this.tone(220, 90, 0.25, move.thumpVolume * 0.3);
+  }
+
+  jump(power: number) {
+    this.noiseHit(500 + power * 1500, 0.25, move.thumpVolume * 0.4, 'bandpass');
+  }
+
+  whiff() {
+    this.noiseHit(1800, 0.08, move.thumpVolume * 0.15, 'bandpass');
+  }
+
+  // ---------------------------------------------------------------- 먼지
+
+  private spawnDust(point: THREE.Vector3, count: number) {
+    for (let i = 0; i < count; i++) {
+      const d = this.dust[this.nextDust];
+      this.nextDust = (this.nextDust + 1) % this.dust.length;
+      d.mesh.position.copy(point);
+      d.mesh.position.y += 0.05;
+      d.vel.set((Math.random() - 0.5) * 1.6, Math.random() * 1.2 + 0.3, (Math.random() - 0.5) * 1.6);
+      d.life = 0.45;
+      d.mesh.visible = true;
+    }
+  }
+
+  update(dt: number) {
+    this.shake *= Math.exp(-9 * dt);
+    if (this.shake < 0.001) this.shake = 0;
+    for (const d of this.dust) {
+      if (d.life <= 0) continue;
+      d.life -= dt;
+      d.vel.y -= 3 * dt;
+      d.mesh.position.addScaledVector(d.vel, dt);
+      d.mat.opacity = Math.max(0, d.life / 0.45) * 0.7;
+      if (d.life <= 0) d.mesh.visible = false;
+    }
+  }
+}
