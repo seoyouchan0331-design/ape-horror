@@ -88,6 +88,8 @@ const defs = {
   aiSightRange: { label: 'AI가 보는 거리 (m)', group: '술래 (AI 판)', min: 4, max: 40, step: 1, def: 16 },
   aiFleeRange: { label: 'AI 생존자가 도망치기 시작하는 거리 (m)', group: '술래 (AI 판)', min: 2, max: 30, step: 1, def: 9 },
   monsterGrabReach: { label: '내가 몬스터: 생존자 몸이 어깨에서 이 거리(m) 안이면 누르자마자 바로 잡힘', group: '술래 (AI 판)', min: 1, max: 5, step: 0.1, def: 2.8 },
+  monsterTouchCatch: { label: '내가 몬스터: 손이 생존자 몸에 이 거리(m) 안으로 닿기만 해도 바로 잡음 (달리며 짚는 손 포함, 0 = 끔)', group: '술래 (AI 판)', min: 0, max: 1, step: 0.05, def: 0.45 },
+  monsterPower: { label: '내가 몬스터: 미는 힘·최고 속도 배율 (기획서 7장: 몬스터가 보폭이 큼)', group: '술래 (AI 판)', min: 0.5, max: 2, step: 0.05, def: 1.2 },
   monsterGrabAssist: { label: '내가 몬스터: 생존자를 쥘 때 조준 보조 반경 배율', group: '술래 (AI 판)', min: 1, max: 4, step: 0.1, def: 2 },
   aiCatchRange: { label: 'AI 몬스터가 잡는 거리 (m)', group: '술래 (AI 판)', min: 0.8, max: 3, step: 0.1, def: 1.3 },
   aiKillDelayMs: { label: 'AI 몬스터가 잡고 처치하기까지 (ms)', group: '술래 (AI 판)', min: 200, max: 6000, step: 100, def: 1600 },

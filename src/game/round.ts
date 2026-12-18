@@ -181,6 +181,48 @@ export class Round {
     return p;
   }
 
+  /**
+   * 손 닿으면 잡기: 비어 있는 내 손(터치로 뻗은 손이든, 달리며 바닥을 짚는 손이든)이
+   * 자유로운 생존자 몸이나 쓰러진 인형 부위에 monsterTouchCatch 거리 안으로 닿으면 바로 그 손으로 쥠.
+   */
+  private touchCatch() {
+    const me = this.d.me;
+    const reach = move.monsterTouchCatch;
+    for (const side of ['left', 'right'] as Side[]) {
+      const h = me.hands[side];
+      if (h.hold !== 'none' || me.armLost[side]) continue;
+      const hp = h.mode === 'touch' ? h.position : me.visualHand(side);
+      for (const p of this.survivors) {
+        if (p.life === 'free') {
+          const c = this.posOf(p);
+          const dy = THREE.MathUtils.clamp(hp.y - c.y, -HALF, HALF);
+          const axis = new THREE.Vector3(c.x, c.y + dy, c.z);
+          if (hp.distanceTo(axis) > RADIUS + reach) continue;
+          // 몸 겉면 (손 쪽)을 쥐고 인형으로 바꿈
+          const dir = hp.clone().sub(axis);
+          if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+          const grip = axis.clone().addScaledVector(dir.normalize(), RADIUS);
+          if (h.mode !== 'touch') h.enterTouch(hp);
+          h.cancelPending();
+          this.toDoll(p);
+          h.grabNow(p.doll.parts.torso.body, grip);
+          h.setTarget(grip);
+          return;
+        }
+        if (p.life === 'down') {
+          // 쓰러진 생존자: 손 닿은 부위를 쥠 (시체는 닿기만 해선 안 집음)
+          const part = Object.values(p.doll.parts).find((q) => q.body.isEnabled() && p.doll.containsPoint(q, hp, reach));
+          if (!part) continue;
+          if (h.mode !== 'touch') h.enterTouch(hp);
+          h.cancelPending();
+          h.grabNow(part.body, hp);
+          h.setTarget(hp);
+          return;
+        }
+      }
+    }
+  }
+
   /** 무기와 연결: 내가 몬스터일 때 달리는 생존자도 무기로 맞음 (사용자 결정 2026-12-18) */
   private hookWeapons() {
     const w = this.d.weapons;
@@ -265,7 +307,7 @@ export class Round {
       p.doll.setActive(false);
       p.ape.setActive(true);
       p.ape.armLost = { left: false, right: false };
-      p.ape.pushScale = p.role === 'monster' && !p.isMe ? move.aiMonsterPower : 1;
+      p.ape.pushScale = p.role !== 'monster' ? 1 : p.isMe ? move.monsterPower : move.aiMonsterPower;
       p.ape.setMonsterLook(p.role === 'monster', move.monsterLookScale);
       let at: THREE.Vector3;
       if (p.role === 'monster') at = MONSTER_SPAWN.clone();
@@ -431,6 +473,9 @@ export class Round {
         h.grabNow(victim.doll.parts.torso.body, grip);
       }
     }
+    // 내가 몬스터: 손을 갖다 대기만 해도 잡음 (사용자 요청 2026-12-18)
+    if (this.iAmMonster && this.phase === 'hunt' && move.monsterTouchCatch > 0) this.touchCatch();
+
     // 생존자가 아닌 유인원 몸은 손에서 놓음 (몬스터 몸은 못 끌고 다님)
     for (const side of ['left', 'right'] as Side[]) {
       const h = this.d.me.hands[side];
