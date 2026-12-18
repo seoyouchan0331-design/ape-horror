@@ -57,6 +57,12 @@ export class Player {
   armLost: Record<Side, boolean> = { left: false, right: false };
   /** 미는 힘 배율: 다리를 잃으면 줄고, 몬스터 AI는 조금 큼 */
   pushScale = 1;
+  /** 점프 높이·벽 오르기 배율 (몬스터) */
+  jumpScale = 1;
+  /** 몸무게 배율 (몬스터: 무거워서 안 밀림) */
+  massScale = 1;
+  /** 한 손에 물건을 들면 느려지나 (몬스터는 안 느려짐) */
+  holdSlows = true;
   /** 꺼져 있으면 물리·화면에서 빠짐 (잡혀서 인형이 된 동안) */
   active = true;
   /** 얼어 있음: Q/E로 못 움직임 (판 소개 중, 숨는 시간의 몬스터) */
@@ -238,7 +244,7 @@ export class Player {
   /** 다른 손에 물건을 들고 있으면 느려짐 (기획서 3.3) */
   private holdScale(side: Side) {
     const other = this.hands[side === 'left' ? 'right' : 'left'];
-    return other.hold === 'object' ? move.holdPushScale : 1;
+    return other.hold === 'object' && this.holdSlows ? move.holdPushScale : 1;
   }
 
   /** Q / E 뗌 */
@@ -367,7 +373,7 @@ export class Player {
     this.body.setLinvel(
       {
         x: v.x * 0.3 + lateral.x + into.x * 0.4,
-        y: Math.max(v.y, move.climbImpulse * scale),
+        y: Math.max(v.y, move.climbImpulse * scale * this.jumpScale),
         z: v.z * 0.3 + lateral.z + into.z * 0.4,
       },
       true,
@@ -380,7 +386,7 @@ export class Player {
       0,
       1,
     );
-    const up = THREE.MathUtils.lerp(move.jumpUpMin, move.jumpUpMax, t);
+    const up = THREE.MathUtils.lerp(move.jumpUpMin, move.jumpUpMax, t) * this.jumpScale;
     const wallArm = this.plantedWallArm();
     const v = this.body.linvel();
 
@@ -448,7 +454,8 @@ export class Player {
     );
     this.grounded = !!hit && hit.normal1.y > 0.5 && v.y < 3;
 
-    if (Math.abs(this.collider.mass() - move.playerMass) > 1e-3) this.collider.setMass(move.playerMass);
+    const mass = move.playerMass * this.massScale;
+    if (Math.abs(this.collider.mass() - mass) > 1e-3) this.collider.setMass(mass);
     for (const h of Object.values(this.hands)) h.fixedUpdate(dt, now);
     v = this.body.linvel(); // 손(철봉 매달리기)이 방금 준 힘을 지우지 않게 다시 읽음
 

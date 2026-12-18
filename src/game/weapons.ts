@@ -186,6 +186,11 @@ export class WeaponSystem {
   beforeJudge: (prev: Seg, now: Seg, speed: number) => void = () => {};
   /** 깊이 자동 맞춤에 쓸 인형 말고 다른 목표 위치 (달리는 생존자 몸) */
   extraTargets: () => THREE.Vector3[] = () => [];
+  /** 한방 기준 속도 배율 (술래 판 몬스터: 작을수록 쉽게 한방) */
+  strongScale = 1;
+  private get strongSpeed() {
+    return move.strongHitSpeed * this.strongScale;
+  }
   /** 이번 한 번의 휘두름에서 이미 관절을 잘랐는지 — 한 번에 하나만 자름 (멈추거나 손 떼면 초기화) */
   private strokeCut = false;
 
@@ -581,15 +586,15 @@ export class WeaponSystem {
 
     const fastest = Math.max(speedAt(len), speedAt(def.headAt));
     // 휘두르는 바람 소리
-    if (fastest > move.strongHitSpeed * 0.5 && this.clock - this.lastSwoosh > 300) {
+    if (fastest > this.strongSpeed * 0.5 && this.clock - this.lastSwoosh > 300) {
       this.lastSwoosh = this.clock;
-      this.fx.swoosh(Math.min(1, fastest / move.strongHitSpeed));
+      this.fx.swoosh(Math.min(1, fastest / this.strongSpeed));
     }
     // 1) 창: 끝(마지막 0.3m)이 빠르게 들어가면 꽂힘
     if (def.impales && !this.impaled && speedAt(len) >= move.stabMinSpeed) {
       const t = touching(len - 0.3, len)[0];
       if (t) {
-        const strength = speedAt(len) / move.strongHitSpeed;
+        const strength = speedAt(len) / this.strongSpeed;
         const strong = strength >= 1;
         t.p.owner.damage(t.p, strong ? t.p.owner.maxHp(t.p.name) * 2 : move.stabDamage);
         this.fx.stab(t.q);
@@ -605,7 +610,7 @@ export class WeaponSystem {
 
     // 2) 식칼: 날이 세게 지나가면 가장 가까운 관절 절단
     if (def.cuts && !this.strokeCut) {
-      const strength = speedAt(len) / move.strongHitSpeed;
+      const strength = speedAt(len) / this.strongSpeed;
       if (strength >= move.cutStrength) {
         const blade = sweep(def.bladeFrom, len);
         let best: Part | null = null;
@@ -636,7 +641,7 @@ export class WeaponSystem {
     if (def.clamps && !this.clamped) {
       const t = touching(def.bladeFrom, len)[0];
       if (t) {
-        const strength = speedAt(t.u) / move.strongHitSpeed;
+        const strength = speedAt(t.u) / this.strongSpeed;
         if (strength >= move.clawBiteStrength) {
           this.strike(t.p, strength, move.clawDamage * 0.3, '집게', t.q);
           if (!t.p.destroyed) {
@@ -651,7 +656,7 @@ export class WeaponSystem {
 
     // 4) 그 밖: 닿은 곳마다 속도에 비례한 타격 (망치 머리는 분쇄 피해)
     for (const t of touching(grip, len)) {
-      const strength = speedAt(t.u) / move.strongHitSpeed;
+      const strength = speedAt(t.u) / this.strongSpeed;
       const onHead = Math.abs(t.u - def.headAt) <= 0.15 || t.u >= def.bladeFrom;
       const base = onHead ? Math.max(move.bluntDamage, move.crushDamage * def.crushMul) : move.bluntDamage;
       const what = def.cuts ? '베기' : def.crushMul >= 1 && onHead ? '분쇄' : '타격';

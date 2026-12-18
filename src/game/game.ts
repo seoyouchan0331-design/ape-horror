@@ -144,6 +144,8 @@ export async function startGame(app: HTMLElement) {
   // 무기를 들면 손가락은 무기 조종 / 잡혀 있으면 손 조작 잠김
   hands.captured = () => weapons!.side !== null || round!.meLocked;
   hands.grabBoost = (b) => round!.grabBoost(b); // 내가 몬스터: 생존자 몸은 더 쉽게 쥠
+  hands.allowStatic = () => !round!.iAmMonster || move.monsterWallGrab >= 1; // 몬스터는 눌러서 벽을 안 잡음
+  hands.throwScale = () => (round!.iAmMonster ? move.monsterThrowScale : 1);
   touch.onGesture((g) => {
     if (g.type === 'twoFingerDrag') rig.rotate(-g.dx * move.cameraTouchSpeed, g.dy * move.cameraTouchSpeed);
     hands.onGesture(g);

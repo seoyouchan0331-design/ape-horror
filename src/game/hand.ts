@@ -40,6 +40,8 @@ export class Hand {
   squeezing = false;
   /** 쥐어짜기 압력 0~1 */
   squeeze = 0;
+  /** 힘 배율 (몬스터): 손 최대 힘·쥐어짜기 빠르기·쥐어짜기 피해 */
+  strength = 1;
 
   private pending: PendingGrab | null = null;
   private grabJoint: RAPIER.ImpulseJoint | null = null;
@@ -230,7 +232,7 @@ export class Hand {
     }
 
     if (this.squeezing && this.hold !== 'none') {
-      this.squeeze = Math.min(1, this.squeeze + (dt * 1000) / Math.max(1, move.squeezeTimeMs));
+      this.squeeze = Math.min(1, this.squeeze + (dt * 1000 * this.strength) / Math.max(1, move.squeezeTimeMs));
     }
 
     if (this.hold === 'static') {
@@ -270,7 +272,7 @@ export class Hand {
       .multiplyScalar(mass);
     // 들고 있는 물건의 무게를 버팀
     force.y += heldMass * -this.world.gravity.y;
-    const maxF = armed ? move.weaponHandMaxForce : move.handMaxForce;
+    const maxF = (armed ? move.weaponHandMaxForce : move.handMaxForce) * this.strength;
     if (force.length() > maxF) force.setLength(maxF);
     this.body.applyImpulse({ x: force.x * dt, y: force.y * dt, z: force.z * dt }, true);
     this.lastForce.copy(force);

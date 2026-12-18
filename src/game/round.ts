@@ -307,7 +307,7 @@ export class Round {
       p.doll.setActive(false);
       p.ape.setActive(true);
       p.ape.armLost = { left: false, right: false };
-      p.ape.pushScale = p.role !== 'monster' ? 1 : p.isMe ? move.monsterPower : move.aiMonsterPower;
+      this.applyPower(p);
       p.ape.setMonsterLook(p.role === 'monster', move.monsterLookScale);
       let at: THREE.Vector3;
       if (p.role === 'monster') at = MONSTER_SPAWN.clone();
@@ -337,6 +337,18 @@ export class Round {
     if (phase === 'hide') {
       for (const p of this.list) if (!p.isMe && p.role === 'survivor') p.goal = this.pickHideSpot(p);
     }
+  }
+
+  /** 몬스터 능력치 (나·AI 똑같이): 빠름·힘·몸무게. 생존자는 기본값 */
+  private applyPower(p: Participant) {
+    const m = p.role === 'monster';
+    p.ape.pushScale = m ? move.monsterPower : 1;
+    p.ape.jumpScale = m ? move.monsterJumpScale : 1;
+    p.ape.massScale = m ? move.monsterMassScale : 1;
+    p.ape.holdSlows = !m || move.monsterHoldSlow >= 1;
+    p.ape.hands.left.strength = p.ape.hands.right.strength = m ? move.monsterStrength : 1;
+    p.doll.breakScale = m ? 1 : move.monsterTearScale; // 생존자 인형은 몬스터가 쉽게 뜯음
+    if (p.isMe) this.d.weapons.strongScale = m ? move.monsterStrongHitScale : 1;
   }
 
   /** 손으로 쥘 수 있는 것: 기본 물건 + 자유로운 생존자 몸 + 인형 부위 */
@@ -868,6 +880,11 @@ export class Round {
     me.frozen = false;
     me.armLost = { left: false, right: false };
     me.pushScale = 1;
+    me.jumpScale = 1;
+    me.massScale = 1;
+    me.holdSlows = true;
+    me.hands.left.strength = me.hands.right.strength = 1;
+    this.d.weapons.strongScale = 1;
     me.setMonsterLook(false);
     if (!me.active) me.setActive(true);
     this.updateGrabbables();

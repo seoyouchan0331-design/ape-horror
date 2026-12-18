@@ -47,6 +47,10 @@ export class HandController {
   captured: () => boolean = () => false;
   /** 물체마다 조준 보조: 화면 반경 배율, 팔 닿는 거리 추가(m). 술래 판에서 내가 몬스터일 때 생존자 몸 (round.ts) */
   grabBoost: (body: RAPIER.RigidBody) => { px: number; reach: number } | null = () => null;
+  /** 화면을 눌러 벽·철봉을 잡을 수 있나 (술래 판 몬스터는 안 잡음) */
+  allowStatic: () => boolean = () => true;
+  /** 던지기 세기·최대 속도 배율 (술래 판 몬스터) */
+  throwScale: () => number = () => 1;
   /** 지금 화면에 닿아 있는 손가락 위치 — 손가락이 멈춰 있어도 매 프레임 손이 따라가게 */
   private finger: { x: number; y: number } | null = null;
 
@@ -174,7 +178,7 @@ export class HandController {
     let hold: THREE.Vector3 | null = null;
     const assistPx = this.assistPx();
     let holdD = assistPx;
-    for (const hh of this.handholds) {
+    for (const hh of this.allowStatic() ? this.handholds : []) {
       const p = closestOnSegmentToRay(hh.a, hh.b, a.origin, a.dir);
       if (!reachOk(p, 0.2)) continue;
       const s = this.toScreen(p);
@@ -219,7 +223,7 @@ export class HandController {
     const feetY = this.player.body.translation().y - 0.6;
     const parent = a.surface?.collider.parent();
     const isStatic = !parent || parent.isFixed();
-    if (a.surface && isStatic && a.surface.point.y > feetY + 0.6 && reachOk(a.surface.point)) {
+    if (this.allowStatic() && a.surface && isStatic && a.surface.point.y > feetY + 0.6 && reachOk(a.surface.point)) {
       return { body: null, point: a.surface.point };
     }
     return null;
@@ -312,13 +316,14 @@ export class HandController {
         const dir = right.multiplyScalar(g.vx).addScaledVector(upFwd, -g.vy);
         if (dir.lengthSq() < 1e-6) break;
         dir.normalize();
-        const speed = Math.min(move.throwMaxSpeed, g.speed * move.throwPower);
+        const ts = this.throwScale();
+        const speed = Math.min(move.throwMaxSpeed * ts, g.speed * move.throwPower * ts);
         const pv = this.player.body.linvel();
         const vel = dir.multiplyScalar(speed).add(new THREE.Vector3(pv.x, pv.y, pv.z));
         const thrown = hand.heldBody;
         if (hand.throwHeld(vel)) {
           if (thrown) for (const b of this.throwGroup(thrown)) b.setLinvel({ x: vel.x, y: vel.y, z: vel.z }, true);
-          this.fx.throwObj(Math.min(1, speed / move.throwMaxSpeed));
+          this.fx.throwObj(Math.min(1, speed / (move.throwMaxSpeed * ts)));
           this.dragDepth = null;
         }
         break;

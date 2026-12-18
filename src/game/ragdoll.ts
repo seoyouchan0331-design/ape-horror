@@ -88,6 +88,8 @@ export class Ragdoll {
   active = true;
   /** 다시 일어난 생존자: 붙은 부위를 치워 둔 상태 (stow) */
   stowed = false;
+  /** 관절 분리 한계 배율 (술래 판: 몬스터가 쉽게 뜯음) */
+  breakScale = 1;
   private home: THREE.Vector3;
   private byCollider = new Map<number, Part>();
   /** 리셋 후 지난 시간 (ms) */
@@ -355,7 +357,7 @@ export class Ragdoll {
       const f = pull.get(p.name) ?? new THREE.Vector3();
       pull.set(p.name, f.add(h.lastForce));
       // 쥐어짜기: 압력(0~1)에 비례해 내구도 감소
-      if (h.squeeze > 0) this.damage(p, move.squeezeDamage * h.squeeze * dt);
+      if (h.squeeze > 0) this.damage(p, move.squeezeDamage * h.squeeze * h.strength * dt);
     }
 
     for (const name of PART_NAMES) {
@@ -382,7 +384,7 @@ export class Ragdoll {
         if (f) fRest += -f.dot(u);
       }
       p.tension = Math.max(0, Math.min(fChild, fRest));
-      if (p.tension > this.breakLimit(p)) p.overMs += dt * 1000;
+      if (p.tension > this.breakLimit(p) * this.breakScale) p.overMs += dt * 1000;
       else p.overMs = Math.max(0, p.overMs - dt * 2000);
       if (p.overMs >= move.jointBreakHoldMs) this.detach(p, 'pull');
     }
