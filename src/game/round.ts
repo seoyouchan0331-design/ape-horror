@@ -253,7 +253,7 @@ export class Round {
       },
       hit: (_part, at, s) => {
         fx.hit(at, s);
-        if (s > 0.35) this.cry(p, s > 0.8 ? 'pain' : 'grunt');
+        if (s > 0.6) this.cry(p, s > 0.9 ? 'pain' : 'grunt');
       },
       death: (reason) => this.onDeath(p, reason),
     });

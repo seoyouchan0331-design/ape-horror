@@ -261,7 +261,8 @@ export class Feedback implements PlayerFeedback {
 
   /** 인형에 큰 충격 (피해가 들어감) */
   hit(point: THREE.Vector3, strength: number) {
-    this.sfx('thud', point, Math.min(1, 0.25 + strength * 0.6), 1, 70);
+    // 작은 부딪힘(바닥에 구르는 인형·떨어진 부위)은 소리 없음, 세게 부딪힐 때만 작게
+    if (strength > 0.6) this.sfx('thud', point, Math.min(0.45, strength * 0.3), 1.1, 350);
     this.spawnDust(point, Math.round(2 + strength * 4));
   }
 
