@@ -10,7 +10,7 @@ import { move } from '../config/movement';
  * 재생할 때는 거리만큼 작고 먹먹하게, 좌우로 나뉘고, 방 울림(잔향)을 섞음.
  */
 
-export type GoreSfx = 'bone' | 'crush' | 'squelch' | 'tear' | 'slice' | 'stab' | 'splat' | 'gush' | 'thud' | 'drip';
+export type GoreSfx = 'bone' | 'crush' | 'squelch' | 'tear' | 'slice' | 'stab' | 'splat' | 'gush' | 'thud' | 'drip' | 'bleed';
 export type VoiceKind = 'pain' | 'grunt' | 'scream' | 'groan' | 'death';
 
 const TAU = Math.PI * 2;
@@ -238,6 +238,39 @@ const SFX: Record<GoreSfx, (sr: number) => Buf> = {
     const b = new Buf(sr, 0.3);
     bodyThump(b, 0, 1);
     return b.normalize(0.6);
+  },
+  /**
+   * 피가 뿜어져 흐름: "쏴아—" (사용자 피드백: 짧고 센 소리를 반복하면 총소리·두드리는 소리 같음)
+   * → 시작·끝이 아주 천천히, 낮고 부드러운 물 흐르는 소리, 심장 뛰듯 살짝 커졌다 작아짐.
+   */
+  bleed(sr) {
+    const b = new Buf(sr, 1.3);
+    const n = b.d.length;
+    const L = b.layer(1.3);
+    const H = b.layer(1.3);
+    let m1 = 0;
+    let m2 = 0;
+    const beat = rnd(1.1, 1.4);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const u = t / 1.3;
+      // 천천히 시작해서 천천히 끝남 (딱 하는 시작 없음)
+      const env = Math.sin(Math.PI * u) ** 1.5;
+      // 심장 박동처럼 출렁 (부드러운 사인)
+      const pulse = 0.65 + 0.35 * Math.sin(TAU * beat * t - 1.2);
+      // 물 흐름의 느린 흔들림 (부드럽게 바뀌는 무작위)
+      m1 += (Math.random() - m1) * 0.0008;
+      m2 += (Math.random() - m2) * 0.003;
+      L[i] = (Math.random() * 2 - 1) * env * pulse * (0.6 + m1 * 0.8);
+      H[i] = (Math.random() * 2 - 1) * env * pulse * (0.3 + m2 * 0.7);
+    }
+    biquad(L, sr, 'lp', 700, 0.6);
+    biquad(L, sr, 'lp', 900, 0.6);
+    biquad(L, sr, 'hp', 120);
+    biquad(H, sr, 'bp', rnd(1800, 2400), 1.2); // 졸졸 흐르는 물기
+    b.mix(L, 0, 1);
+    b.mix(H, 0, 0.18);
+    return b.normalize(0.35);
   },
   drip(sr) {
     const b = new Buf(sr, 0.15);

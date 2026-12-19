@@ -254,9 +254,8 @@ export class Feedback implements PlayerFeedback {
 
   /** 동맥에서 피 뿜는 소리 (쉬익) */
   spurt(point: THREE.Vector3, strength: number) {
-    // 소리 없음 (사용자 피드백: 반복되는 피 뿜는 소리가 총소리처럼 들림)
-    void point;
-    void strength;
+    // 부드러운 "쏴아" (짧고 센 소리 반복 → 총소리 같다는 피드백으로 바꿈). 1.1초에 한 번만
+    this.sfx('bleed', point, Math.min(0.6, 0.25 + strength * 0.5), 1, 1100);
   }
 
   /** 인형에 큰 충격 (피해가 들어감) */
