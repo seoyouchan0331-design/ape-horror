@@ -214,6 +214,8 @@ interface Bleeder {
   power: number;
   nextPulse: number;
   nextDrip: number;
+  /** 피 뿜는 소리를 냈는지 (상처마다 처음 한 번만) */
+  sounded: boolean;
 }
 interface Pool {
   mesh: THREE.Mesh;
@@ -731,7 +733,7 @@ export class Gore {
   }
 
   private addBleeder(obj: THREE.Object3D, part: Part, power: number, life: number) {
-    this.bleeders.push({ obj, part, t: 0, life, power, nextPulse: 0, nextDrip: 0 });
+    this.bleeders.push({ obj, part, t: 0, life, power, nextPulse: 0, nextDrip: 0, sounded: false });
   }
 
   // ---------------------------------------------------------------- 창자 (매달려 끌리는 줄)
@@ -1217,7 +1219,11 @@ export class Gore {
       if (k > 0 && now >= b.nextPulse) {
         b.nextPulse = now + rnd(0.5, 0.7);
         this.burst(pos, 8 * b.power * (0.4 + k), (1.5 + 2.8 * b.power) * (0.5 + 0.5 * k), dir, 0.35);
-        if (b.power > 1) this.fx.spurt(pos, 0.25 * k);
+        // 소리는 상처가 생긴 첫 뿜음에만 (매번 나니 너무 많다는 피드백)
+        if (b.power > 1 && !b.sounded) {
+          b.sounded = true;
+          this.fx.spurt(pos, b.power);
+        }
       }
       if (now >= b.nextDrip) {
         b.nextDrip = now + rnd(0.05, 0.12) / (0.3 + k);

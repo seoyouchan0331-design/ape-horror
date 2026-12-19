@@ -20,7 +20,7 @@ export type GoreSfx = 'bone' | 'crush' | 'squelch' | 'tear' | 'slice' | 'stab' |
 const SAMPLES: Partial<Record<GoreSfx, string[]>> = {
   splat: ['blood-splatter'],
   burst: ['blood-burst'],
-  bleed: ['blood-gush', 'blood-ooze'],
+  bleed: ['blood-ooze'],
   gush: ['blood-gush'],
 };
 /** 녹음 소리별 크기 (합성 소리와 맞춤) */

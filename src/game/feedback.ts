@@ -255,7 +255,9 @@ export class Feedback implements PlayerFeedback {
   /** 동맥에서 피 뿜는 소리 (쉬익) */
   spurt(point: THREE.Vector3, strength: number) {
     // 부드러운 "쏴아" (짧고 센 소리 반복 → 총소리 같다는 피드백으로 바꿈). 1.1초에 한 번만
-    this.sfx('bleed', point, Math.min(0.8, 0.35 + strength * 0.5), 1, 2200);
+    // 상처가 생길 때 한 번: 큰 상처는 확 뿜는 소리, 작은 상처는 줄줄 흐르는 소리
+    if (strength >= 1.4) this.sfx('gush', point, 0.6, 1, 600);
+    else this.sfx('bleed', point, 0.55, 1, 600);
   }
 
   /** 인형에 큰 충격 (피해가 들어감) */

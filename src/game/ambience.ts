@@ -72,7 +72,7 @@ export class Ambience {
     if (!this.on || !a || a.state !== 'running') return;
     this.ensureHum();
     const me = round.posOf(round.me);
-    this.fx.listener.copy(me);
+    // 듣는 위치는 game.ts가 카메라 위치로 정함 (죽은 뒤 관전할 때도 카메라 쪽에서 들림)
 
     // 배경음 크기 (서서히)
     if (this.hum) {
