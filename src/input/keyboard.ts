@@ -32,6 +32,7 @@ export class KeyboardInput {
   }
 
   isDown(action: Action): boolean {
+    if (this.virtualHeld.has(action)) return true;
     for (const code of this.held) if (this.bindings[code] === action) return true;
     return false;
   }
@@ -56,14 +57,14 @@ export class KeyboardInput {
     this.emit({ code: e.code, action, down: false, time: performance.now() });
   };
 
-  /** 화면 버튼(폰 조작)이 보내는 가짜 키 입력: 진짜 키와 똑같이 처리 */
-  virtual(code: string, down: boolean) {
-    const action = this.bindings[code] ?? null;
+  /** 화면 버튼(폰 조작)이 누르는 동작: 키 설정과 상관없이 그 동작으로 처리 */
+  private virtualHeld = new Set<Action>();
+  virtual(action: Action, down: boolean) {
     if (down) {
-      if (this.held.has(code)) return;
-      this.held.add(code);
-    } else if (!this.held.delete(code)) return;
-    this.emit({ code, action, down, time: performance.now() });
+      if (this.virtualHeld.has(action)) return;
+      this.virtualHeld.add(action);
+    } else if (!this.virtualHeld.delete(action)) return;
+    this.emit({ code: 'Virtual:' + action, action, down, time: performance.now() });
   }
 
   private releaseAll = () => {

@@ -580,3 +580,57 @@ body.mobile #rd-center { font-size: 20px; top: 56%; }
 body.mobile #rd-center b { font-size: 28px; }
 body.mobile #rd-center small { font-size: 12px; }
 body.mobile #rd-result .res-panel { transform: scale(0.75); transform-origin: center; }
+
+/* 레버 안내 (맵 장치) */
+#rd-lever {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: 22%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  font-family: var(--pixel);
+  font-size: 18px;
+  color: #fff0b0;
+  background: rgba(40, 30, 10, 0.85);
+  border: 2px solid #f2c94c;
+  border-radius: 10px;
+  padding: 6px 14px;
+}
+#rd-lever[hidden] { display: none; }
+body.mobile #rd-lever { font-size: 13px; bottom: 30%; }
+
+/* 키 설정 화면 */
+#keys {
+  position: absolute;
+  z-index: 8;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: rgba(30, 22, 8, 0.96);
+  border: 3px solid #f2c94c;
+  border-radius: 14px;
+  padding: 12px 16px 14px;
+  font-family: var(--pixel);
+  color: #eadfb8;
+  font-size: 15px;
+}
+#keys[hidden] { display: none; }
+#keys .keys-head { display: flex; justify-content: space-between; align-items: center; font-size: 20px; color: #fff0b0; margin-bottom: 4px; }
+#keys .keys-tip { font-size: 12px; color: #c9b98a; margin: 4px 0 10px; }
+#keys .keys-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(242, 201, 76, 0.2); }
+#keys button {
+  font-family: var(--pixel);
+  font-size: 15px;
+  min-width: 96px;
+  padding: 6px 10px;
+  color: #f2c94c;
+  background: #2a1f0a;
+  border: 2px solid #8a6d22;
+  border-radius: 8px;
+}
+#keys button.wait { color: #1b1b1b; background: #f2c94c; border-color: #f2c94c; }
+#keys .keys-foot { text-align: right; margin-top: 10px; }

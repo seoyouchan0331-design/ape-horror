@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { Prop } from './props';
+import { Devices } from './devices';
 
 /**
  * 술래 맵 (7단계~): 격자 칸으로 그린 2층 맵을 짓는 공용 도구 + AI 길찾기 그래프.
@@ -15,6 +16,7 @@ import type { Prop } from './props';
  * # 벽 · . 바닥 · M 몬스터 시작 방 · S 생존자 시작 방 · o 환풍구(생존자 전용)
  * A 넓은 홀 (위가 뚫린 2층 높이 공간, 기둥) · R/r 경사로 (ramps 목록에 방향)
  * w 얕은 물 · B 홀 안 얕은 물 (기둥) · P 깊은 풀 (바닥이 파여 있음, 남북 쪽은 완만한 비탈)
+ * D 철문 (레버로 셔터 내림) · G 유리 칸막이 (부딪히면 깨짐) — 벽 줄 사이 한 칸 틈에 (devices.ts)
  *
  * 위층 격자 (바닥 높이 FLOOR2): # 막힘 · . 바닥 · V 아래층이 뚫린 곳(난간) · v 경사로 위 뚫린 곳
  */
@@ -109,6 +111,8 @@ export class Nav {
   readonly pit: { x0: number; x1: number; z0: number; z1: number } | null = null;
   /** 경사로 칸 → [아래 칸인지, 방향] */
   private ramp = new Map<number, { bottom: boolean; r: Ramp }>();
+  /** 지금 막힌 아래층 칸 (닫힌 철문·안 깨진 유리, z*w+x) */
+  readonly closed = new Set<number>();
 
   constructor(readonly def: MapDef) {
     this.g = def.ground.trim().split('\n');
@@ -148,7 +152,8 @@ export class Nav {
     if (c.x < 0 || c.z < 0 || c.x >= this.w || c.z >= this.h) return false;
     if (c.l === 1) return this.uch(c.x, c.z) === '.';
     const ch = this.gch(c.x, c.z);
-    return '.MSARrwBP'.includes(ch) || (vent && ch === 'o');
+    if (this.closed.has(c.z * this.w + c.x)) return false;
+    return '.MSARrwBPDG'.includes(ch) || (vent && ch === 'o');
   }
 
   /** 세계 x·z → 칸 */
@@ -416,6 +421,11 @@ export interface Facility {
   exit(): void;
   /** near 근처 형광등 하나를 깜빡이기 시작. 그 등 위치를 돌려줌 (없으면 null) */
   flicker(near: THREE.Vector3): THREE.Vector3 | null;
+  /** 철문·유리 (맵 장치) */
+  devices: Devices;
+  /** 정전: 불이 다 꺼짐 (켜면 원래대로) */
+  setDark(scene: THREE.Scene, on: boolean): void;
+  readonly dark: boolean;
   /** 깜빡임·물결 등 (매 화면) */
   updateFlicker(now: number, dt?: number): void;
   /** 카메라가 물속인지에 따라 화면 색 (물속이면 푸르고 뿌옇게) */
@@ -787,7 +797,9 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
     }
   }
 
-  const tick = def.decorate?.({ def, nav, world, scene, group, mat, glow, invisible, box, cx, cz, wallRuns, upperWallRuns });
+  const kit: BuildKit = { def, nav, world, scene, group, mat, glow, invisible, box, cx, cz, wallRuns, upperWallRuns };
+  const tick = def.decorate?.(kit);
+  const devices = new Devices(kit);
 
   // 쥐고 던질 수 있는 작은 물건 (움직임)
   const props: Prop[] = [];
@@ -805,8 +817,41 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
   const monsterSpawn = nav.roomCenter('M').setY(1.4);
   const survivorSpawn = nav.roomCenter('S').setY(0.7);
   const L = def.light;
+  let dark = false;
+  let uw = false;
+  const applyFog = (sc: THREE.Scene) => {
+    const c = uw ? 0x1f7d8c : dark ? 0x050403 : L.bg;
+    sc.background = new THREE.Color(c);
+    sc.fog = uw ? new THREE.Fog(c, 0.5, 16) : dark ? new THREE.Fog(c, 1, 22) : new THREE.Fog(c, L.fogNear, L.fogFar);
+  };
+  const applyLight = (sc: THREE.Scene) => {
+    if (litInst) litInst.visible = !dark;
+    sc.traverse((o) => {
+      if (o instanceof THREE.PointLight) o.visible = false;
+      if (o instanceof THREE.HemisphereLight) {
+        o.intensity = dark ? 0.22 : L.hemi;
+        o.color.setHex(dark ? 0x8a94b0 : L.sky);
+        o.groundColor.setHex(dark ? 0x101010 : L.ground);
+      }
+      if (o instanceof THREE.DirectionalLight) {
+        // 위에서 내리쬐는 형광등 느낌 (그림자 없음, 면마다 밝기 차이만)
+        o.intensity = dark ? 0.04 : L.dir;
+        o.color.setHex(L.dirColor);
+        o.position.set(3, 20, 6);
+      }
+    });
+    applyFog(sc);
+  };
 
   return {
+    devices,
+    get dark() {
+      return dark;
+    },
+    setDark(sc: THREE.Scene, on: boolean) {
+      dark = on;
+      applyLight(sc);
+    },
     id: def.id,
     name: def.name,
     nav,
@@ -830,6 +875,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
         causticTex.offset.set(Math.sin(t * 0.35) * 0.2, t * 0.045);
       }
       tick?.(now, dt);
+      devices.update(dt);
       if (!flick) return;
       if (now >= flick.until) {
         showPanel(flick.i, true);
@@ -845,31 +891,18 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
     enter(sc: THREE.Scene) {
       group.visible = true;
       for (const p of props) p.mesh.visible = true;
-      // 점광원은 끄고(연습장 등 포함), 전체 조명을 맵 분위기로
-      sc.traverse((o) => {
-        if (o instanceof THREE.PointLight) o.visible = false;
-        if (o instanceof THREE.HemisphereLight) {
-          o.intensity = L.hemi;
-          o.color.setHex(L.sky);
-          o.groundColor.setHex(L.ground);
-        }
-        if (o instanceof THREE.DirectionalLight) {
-          // 위에서 내리쬐는 형광등 느낌 (그림자 없음, 면마다 밝기 차이만)
-          o.intensity = L.dir;
-          o.color.setHex(L.dirColor);
-          o.position.set(3, 20, 6);
-        }
-      });
-      this.underwaterView(sc, false);
+      dark = false;
+      uw = false;
+      devices.reset();
+      applyLight(sc);
     },
     exit() {
       group.visible = false;
       for (const p of props) p.mesh.visible = false;
     },
     underwaterView(sc: THREE.Scene, on: boolean) {
-      const c = on ? 0x1f7d8c : L.bg;
-      sc.background = new THREE.Color(c);
-      sc.fog = on ? new THREE.Fog(c, 0.5, 16) : new THREE.Fog(c, L.fogNear, L.fogFar);
+      uw = on;
+      applyFog(sc);
     },
   };
 }
@@ -933,8 +966,8 @@ export const BACKROOMS: MapDef = {
 #####################
 #MM.................#
 #MM.................#
-#..##o###...###.##..#
-#..#....#...#....#..#
+#..##o###...###D##..#
+#..G....G...G....#..#
 #..#....#...#....#..#
 #..####AAAAAAA.###..#
 #...RR.AAAAAAA......#
@@ -942,8 +975,8 @@ export const BACKROOMS: MapDef = {
 #......AAAAAAA.RR...#
 #..##o#AAAAAAA.###..#
 #..#....#...#....#..#
-#..#....#...#....#..#
-#..##.###...###o##..#
+#..#....G...G....G..#
+#..##D###...###o##..#
 #.................SS#
 #.................SS#
 #####################

@@ -180,6 +180,17 @@ const defs = {
   hammerSlamCooldownMs: { label: '분쇄자: 충격파 다시 쓰기까지 (ms)', group: '몬스터 능력', min: 0, max: 10000, step: 100, def: 1500 },
   aiSlamRange: { label: 'AI 분쇄자: 생존자가 이 거리(m) 안이면 뛰어올라 내리찍음', group: '몬스터 능력', min: 1, max: 12, step: 0.5, def: 6 },
 
+  // ---- 맵 장치 (8단계 B) ----
+  leverReach: { label: '레버를 쓸 수 있는 거리 (m)', group: '맵 장치', min: 1, max: 5, step: 0.1, def: 2.6 },
+  doorCloseSec: { label: '철문이 닫혀 있는 시간 (초)', group: '맵 장치', min: 1, max: 30, step: 0.5, def: 7 },
+  doorCooldownSec: { label: '철문 다시 쓰기까지 (초, 닫은 때부터)', group: '맵 장치', min: 1, max: 60, step: 1, def: 16 },
+  doorSpeed: { label: '셔터 내려오는 속도 (m/s)', group: '맵 장치', min: 1, max: 20, step: 0.5, def: 7 },
+  doorBreakMs: { label: '분쇄자가 닫힌 문을 밀어서 부수는 시간 (ms)', group: '맵 장치', min: 100, max: 5000, step: 100, def: 700 },
+  glassBreakSpeed: { label: '유리가 깨지는 부딪히는 속도 (m/s)', group: '맵 장치', min: 1, max: 15, step: 0.5, def: 4.5 },
+  glassNoiseRange: { label: '유리 깨지는 소리를 AI 몬스터가 듣는 거리 (m)', group: '맵 장치', min: 0, max: 80, step: 1, def: 35 },
+  blackoutSec: { label: '정전 시간 (초, 0 = 정전 없음). 판마다 사냥 중 한 번', group: '맵 장치', min: 0, max: 60, step: 1, def: 14 },
+  blackoutSight: { label: '정전 중 AI 시야 배율', group: '맵 장치', min: 0.1, max: 1, step: 0.05, def: 0.35 },
+
   // ---- 수영장 맵 (8단계 C) ----
   waterDrag: { label: '얕은 물 저항 (클수록 물에서 느림, 1초에 줄어드는 비율)', group: '맵', min: 0, max: 6, step: 0.1, def: 1.4 },
   waterDragDeep: { label: '깊은 풀 저항 (헤엄치듯 느림)', group: '맵', min: 0, max: 10, step: 0.1, def: 3.2 },

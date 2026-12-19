@@ -12,6 +12,7 @@ import type { Feedback } from './feedback';
 import type { Prop } from './props';
 import type { Hand } from './hand';
 import { CELL, WATER_Y, type Facility } from './facility';
+import type { Door } from './devices';
 import { QUERY_NO_HANDS } from './physicsGroups';
 
 /**
@@ -106,6 +107,11 @@ export class Round {
   map: Facility;
   mapChoice = 'random';
   private lastMapAt = new Map<string, number>();
+  /** 정전 시작 · 끝 시각 */
+  private blackoutAt = Infinity;
+  private blackoutUntil = 0;
+  /** 내가 쓸 수 있는 레버가 가까이 있으면 그 문 (화면 안내용) */
+  leverNear: Door | null = null;
   readonly list: Participant[] = [];
   /** 결과 문구 */
   resultText = '';
@@ -307,6 +313,9 @@ export class Round {
     const R = move.hammerSlamRadius;
     const now = performance.now();
     abilities()?.shockRing(at, R);
+    // 분쇄자 충격파: 가까운 닫힌 철문도 부숨
+    for (const d of this.map.devices.doors)
+      if (d.state === 'closed' && d.center.distanceTo(at.clone().setY(0)) < R + 1 && this.map.devices.breakDoor(d)) this.doorBroken(d.center);
     for (const p of this.survivors) {
       if (p.life !== 'free' || this.posOf(p).distanceTo(at) > R) continue;
       this.toDoll(p);
@@ -460,6 +469,7 @@ export class Round {
     for (const p of this.list) p.ape.frozen = frozenAll || (phase === 'hide' && p.role === 'monster');
     if (phase === 'hunt') {
       this.nextPingAt = now + move.pingIntervalSec * 1000;
+      this.blackoutAt = move.blackoutSec > 0 ? now + move.roundSeconds * 1000 * (0.25 + Math.random() * 0.4) : Infinity;
       this.d.fx.horn(false);
     }
     if (phase === 'hide') {
@@ -664,10 +674,97 @@ export class Round {
       }
     }
     this.waterDrag(dt);
+    this.updateDevices(dt, now);
     for (const p of this.pool) p.ape.fixedUpdate(dt, now);
 
     // 승패: 생존자 전원 처치 → 몬스터 승리
     if (this.phase === 'hunt' && this.aliveCount === 0) this.finish(now, true);
+  }
+
+  /**
+   * 맵 장치 (8단계 B): 셔터 움직임 · 유리 깨기 · 분쇄자가 닫힌 문 밀어 부수기 · 정전 · 레버 안내
+   */
+  private updateDevices(dt: number, now: number) {
+    const dev = this.map.devices;
+    dev.fixedUpdate(dt, now);
+    // 유리: 몸·인형·물건이 세게 부딪히면 깨짐
+    const bodies: { p: THREE.Vector3; v: THREE.Vector3; r: number }[] = [];
+    const add = (b: RAPIER.RigidBody, r: number) => {
+      const t = b.translation();
+      const v = b.linvel();
+      bodies.push({ p: new THREE.Vector3(t.x, t.y, t.z), v: new THREE.Vector3(v.x, v.y, v.z), r });
+    };
+    for (const p of this.list) {
+      if (p.ape.active) add(p.ape.body, RADIUS * p.ape.size);
+      else if (p.doll.active) add(p.doll.parts.torso.body, 0.3);
+    }
+    for (const g of this.d.grabbables) if (g.body.isDynamic() && !this.list.some((p) => p.ape.body.handle === g.body.handle)) add(g.body, 0.3);
+    for (const b of dev.checkGlass(bodies)) {
+      this.d.fx.glass(b.at, Math.min(2, b.speed / 5));
+      this.noise(b.at, move.glassNoiseRange);
+    }
+    // 분쇄자: 닫힌 셔터에 몸을 붙이고 밀면 부숨
+    const m = this.monster;
+    if (m && this.monsterKind === 'hammer' && m.ape.active && this.phase === 'hunt') {
+      const mp = this.posOf(m);
+      for (const d of dev.doors) {
+        if (dev.pressing(d, mp, RADIUS * m.ape.size)) {
+          d.pushMs += dt * 1000;
+          if (d.pushMs >= move.doorBreakMs && dev.breakDoor(d)) this.doorBroken(d.center);
+        } else d.pushMs = Math.max(0, d.pushMs - dt * 500);
+      }
+    }
+    // 정전
+    if (this.phase === 'hunt' && now >= this.blackoutAt) {
+      this.blackoutAt = Infinity;
+      this.blackoutUntil = now + move.blackoutSec * 1000;
+      this.map.setDark(this.d.scene, true);
+      this.d.fx.powerDown();
+      this.say('정전!', 1600);
+    }
+    if (this.map.dark && (now >= this.blackoutUntil || this.phase !== 'hunt')) {
+      this.map.setDark(this.d.scene, false);
+      this.d.fx.powerUp();
+    }
+    // 레버 안내 (내가 자유로운 생존자일 때)
+    const me = this.meP;
+    this.leverNear =
+      this.active && me.role === 'survivor' && me.life === 'free' && (this.phase === 'hide' || this.phase === 'hunt') ? dev.nearestLever(this.posOf(me), move.leverReach) : null;
+  }
+
+  private doorBroken(at: THREE.Vector3) {
+    this.d.fx.crunchBig(at.clone().setY(1.5));
+    this.d.fx.slam(at.clone().setY(0.5), 1.5);
+    this.noise(at, move.glassNoiseRange);
+    if (this.monster?.isMe) this.say('철문을 부쉈다!', 1200);
+  }
+
+  /** 큰 소리: AI 몬스터가 들으면 그쪽으로 달려감 */
+  noise(at: THREE.Vector3, range: number) {
+    const m = this.monster;
+    if (!m || m.isMe || this.phase !== 'hunt' || this.aiHold) return;
+    if (this.posOf(m).distanceTo(at) > range) return;
+    m.lastSeen = at.clone();
+    m.rushing = true;
+    m.goal = null;
+    m.path = [];
+    m.pathTo = null;
+  }
+
+  /** 레버 쓰기 (Space / 폰 🚪): 생존자만. 되면 true */
+  interact(p: Participant) {
+    const now = performance.now();
+    if (!this.active || p.role !== 'survivor' || p.life !== 'free' || (this.phase !== 'hide' && this.phase !== 'hunt')) return false;
+    const d = this.map.devices.nearestLever(this.posOf(p), move.leverReach);
+    if (!d || !this.map.devices.closeDoor(d, now, this.monsterKind !== 'hammer')) return false;
+    this.d.fx.door(d.center.clone().setY(1.5));
+    // 길이 막혔으니 몬스터 길 다시 찾기
+    if (this.monster) {
+      this.monster.path = [];
+      this.monster.pathTo = null;
+    }
+    if (p.isMe) this.say('철문을 닫았다!', 1000);
+    return true;
   }
 
   /**
@@ -727,7 +824,7 @@ export class Round {
   }
 
   /** a가 b를 볼 수 있는지 (거리 + 벽에 안 가려짐) */
-  private canSee(a: Participant, b: Participant, range = move.aiSightRange) {
+  private canSee(a: Participant, b: Participant, range = move.aiSightRange * (this.map.dark ? move.blackoutSight : 1)) {
     const from = this.posOf(a).add(new THREE.Vector3(0, 0.45 * a.ape.size, 0));
     const to = this.posOf(b).add(new THREE.Vector3(0, 0.2, 0));
     const dir = to.clone().sub(from);
@@ -860,6 +957,14 @@ export class Round {
       // 보이면 도망 / 안 보여도 무거운 발소리가 가까워지면 미리 자리를 뜸
       const seen = dist < move.aiFleeRange && this.canSee(p, m, move.aiFleeRange);
       const heard = dist < move.aiSurvivorHear && approaching && m.ape.active;
+      // 도망치는 중 레버 옆을 지나면: 몬스터가 문 반대쪽에 있으면 닫음
+      if (p.fleeing && dist < 30) {
+        const d = this.map.devices.nearestLever(mePos, move.leverReach);
+        if (d && this.map.devices.canClose(d, now)) {
+          const side = (v: THREE.Vector3) => Math.sign(v.clone().sub(d.center).dot(d.normal));
+          if (side(mePos) !== side(mPos) && Math.abs(mPos.clone().sub(d.center).dot(d.normal)) > 1.5) this.interact(p);
+        }
+      }
       if (seen || (heard && dist < move.aiSurvivorHear * 0.6)) {
         p.fleeing = true;
         p.goal = this.fleePoint(mePos, mPos);

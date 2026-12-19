@@ -154,6 +154,40 @@ export class Feedback implements PlayerFeedback {
     this.shake = Math.max(this.shake, move.shakeOnBeat * (3 + power * 3));
   }
 
+  /** 유리 깨짐: 쨍그랑 (높은 소리 여러 번) */
+  glass(point: THREE.Vector3, power: number) {
+    const v = move.thumpVolume * Math.min(1.2, 0.6 + power * 0.3);
+    this.noiseHit(5200, 0.35, v * 0.8, 'highpass');
+    this.noiseHit(2600, 0.2, v * 0.5, 'bandpass');
+    for (let i = 0; i < 6; i++) {
+      const f = 2400 + Math.random() * 3600;
+      setTimeout(() => this.tone(f, f * 0.96, 0.08 + Math.random() * 0.12, v * 0.12), 30 + i * (40 + Math.random() * 60));
+    }
+    this.spawnDust(point, 8);
+    this.shake = Math.max(this.shake, move.shakeOnBeat * 2);
+  }
+
+  /** 철문 셔터가 내려옴: 레버 딸깍 + 쇠 굴러가는 소리 + 쾅 */
+  door(point: THREE.Vector3) {
+    const v = move.thumpVolume;
+    this.tone(900, 700, 0.05, v * 0.25);
+    this.noiseHit(300, 0.5, v * 0.35, 'bandpass');
+    setTimeout(() => {
+      this.tone(80, 40, 0.3, v * 0.7);
+      this.noiseHit(500, 0.25, v * 0.6);
+    }, 420);
+    this.spawnDust(point, 6);
+  }
+
+  /** 정전: 윙 하고 꺼짐 / 켜짐 */
+  powerDown() {
+    this.tone(240, 30, 1.2, move.thumpVolume * 0.5);
+    this.noiseHit(200, 0.4, move.thumpVolume * 0.4);
+  }
+  powerUp() {
+    this.tone(40, 220, 0.8, move.thumpVolume * 0.35);
+  }
+
   /** 물에 떨어짐: 첨벙 (수영장 맵) */
   splash(point: THREE.Vector3, power: number) {
     this.noiseHit(1300, 0.35, move.thumpVolume * Math.min(1, 0.35 + power * 0.35), 'bandpass');

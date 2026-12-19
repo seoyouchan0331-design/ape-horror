@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { KeyboardInput, type KeyEventInfo } from '../input/keyboard';
 import { TouchInput } from '../input/touch';
+import { createKeyPanel, keyName, loadKeyBindings } from './keySettings';
 import { MobileControls, looksLikePhone, mobileWanted, setMobileWanted } from '../input/mobileControls';
 import { buildLevel, SPAWN } from './level';
 import { Player } from './player';
@@ -59,16 +60,12 @@ export async function startGame(app: HTMLElement) {
     <div id="rd-dark" hidden><div>몬스터는 숨는 시간 동안 못 움직여요<br/><b id="rd-dark-sec"></b></div></div>
     <div id="rd-center" hidden></div>
     <div id="rd-notice" hidden></div>
+    <div id="rd-lever" hidden></div>
     <div id="fear-vignette"></div>
     <div id="charge" hidden><div></div></div>
     <div id="squeeze" hidden><div></div></div>
     <div id="aim-cursor" hidden></div>
-    <div id="hud-help" class="hud" hidden>
-      <b>Q/E</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 · <b>Q+E 꾹 → 떼기</b> 점프 · 벽 앞에서 <b>Q/E</b> 벽 타기<br/>
-      <b>물건 근처를 누르고 끌기</b> 쥐고 옮기기 (떼도 계속 쥠) · <b>빠르게 끌다 떼기</b> 던지기 · <b>더블탭</b> 놓기 · 쥔 채 <b>꾹</b> 쥐어짜기 · <b style="color:#ff3b30">빨간 표시</b> = 팔이 안 닿음<br/>
-      손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키) · <b>V</b> 또는 👁 버튼: 1인칭/3인칭<br/>
-      무기: <b>R</b> 꺼내기/넣기 · <b>T</b> 종류 바꾸기 · <b>화면 아무 데나 누르고 움직이기</b> = 무기가 그만큼 움직임 (앞에 인형이 있으면 앞뒤 거리는 자동으로 맞춰짐) · <b>빠르게 휘두르면 강타 한방</b> · <b>더블탭</b> 꽂힌/물린 부위 빼기
-    </div>
+    <div id="hud-help" class="hud" hidden></div>
     <div id="hud-help-m" class="hud" hidden>
       <b>왼팔·오른팔 버튼 번갈아 누르기</b> = 달리기 · <b>둘 다 꾹 → 떼기</b> = 점프 · 벽 앞에서 누르기 = 벽 타기<br/>
       팔 버튼을 <b>누른 채 옆으로 밀기</b> = 방향 돌리기 (또는 화면 <b>두 손가락 드래그</b>)<br/>
@@ -80,6 +77,7 @@ export async function startGame(app: HTMLElement) {
       <button id="btn-respawn">처음 위치로</button>
       <button id="btn-dummy">인형 리셋</button>
       <button id="btn-view">👁 1인칭</button>
+      <button id="btn-keys">⌨ 키</button>
       <button id="btn-tune">⚙ 튜닝</button>
     </div>
     <div id="start-overlay">
@@ -163,7 +161,7 @@ export async function startGame(app: HTMLElement) {
   resize();
 
   // ---- 입력 ----
-  const keyboard = new KeyboardInput();
+  const keyboard = new KeyboardInput(loadKeyBindings()); // 키 설정 화면에서 바꾼 키 (저장본)
   const touch = new TouchInput($('touch-layer'));
   const keyQueue: KeyEventInfo[] = [];
   keyboard.onEvent((e) => keyQueue.push(e));
@@ -199,6 +197,8 @@ export async function startGame(app: HTMLElement) {
       if (round!.weaponAllowed && !round!.meLocked) weapons!.toggle();
       else fx.blocked();
     }
+    // 상호작용 (Space / 폰 🚪): 철문 레버
+    if (e.down && e.action === 'interact' && round!.active && !round!.interact(round!.me)) fx.blocked();
     if (e.down && e.action === 'cycleWeapon') {
       if (!round!.active) weapons!.cycle();
       else fx.blocked();
@@ -222,6 +222,20 @@ export async function startGame(app: HTMLElement) {
 
   // ---- 버튼 / 시작 화면 ----
   const tuning = createTuningPanel(app);
+  // 조작법 글 (키 설정을 바꾸면 그 키 이름으로 다시 씀)
+  const helpHtml = () => {
+    const K = (a: Parameters<typeof keyName>[1]) => keyName(keyboard, a);
+    const L = K('pushLeft');
+    const R = K('pushRight');
+    return `<b>${L}/${R}</b> 왼팔/오른팔로 밀기 → 시점 방향으로 달림 · <b>${L}+${R} 꾹 → 떼기</b> 점프 · 벽 앞에서 <b>${L}/${R}</b> 벽 타기 · <b>${K('interact')}</b> 철문 레버<br/>
+      <b>물건 근처를 누르고 끌기</b> 쥐고 옮기기 (떼도 계속 쥠) · <b>빠르게 끌다 떼기</b> 던지기 · <b>더블탭</b> 놓기 · 쥔 채 <b>꾹</b> 쥐어짜기 · <b style="color:#ff3b30">빨간 표시</b> = 팔이 안 닿음<br/>
+      손은 자동 선택 (방금 안 민 쪽 손, <b>${K('switchHand')}</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키) · <b>${K('toggleView')}</b> 또는 👁 버튼: 1인칭/3인칭<br/>
+      무기: <b>${K('weapon')}</b> 꺼내기/넣기 · <b>${K('cycleWeapon')}</b> 종류 바꾸기 · <b>화면 아무 데나 누르고 움직이기</b> = 무기가 그만큼 움직임 (앞에 인형이 있으면 앞뒤 거리는 자동으로 맞춰짐) · <b>빠르게 휘두르면 강타 한방</b> · <b>더블탭</b> 꽂힌/물린 부위 빼기 · <b>⌨ 키</b> 버튼: 키 바꾸기`;
+  };
+  $('hud-help').innerHTML = helpHtml();
+  const keyPanel = createKeyPanel(app, keyboard, () => ($('hud-help').innerHTML = helpHtml()));
+  $('btn-keys').onclick = () => keyPanel.toggle();
+  if (isMobile) $('btn-keys').hidden = true;
   $('btn-tune').onclick = () => tuning.toggle();
   // 시점: 3인칭(기본) / 1인칭(옵션). 고른 것은 브라우저에 저장
   const VIEW_KEY = 'ape-horror.view';
@@ -441,6 +455,15 @@ export async function startGame(app: HTMLElement) {
     $('hud-round').hidden = !r.active || r.phase === 'result';
     $('monster-tint').hidden = !(r.active && r.iAmMonster);
     $('rd-dark').hidden = !(r.active && r.phase === 'hide' && r.iAmMonster);
+    // 레버 가까이: 쓰는 방법 안내
+    const lever = $('rd-lever');
+    const ln = r.active ? r.leverNear : null;
+    lever.hidden = !ln;
+    if (ln) {
+      const ready = ln.state === 'open' && performance.now() >= ln.readyAt;
+      const key = isMobile ? '🚪 버튼' : keyName(keyboard, 'interact');
+      lever.textContent = ln.state === 'closed' ? '철문 닫힘' : ready ? `${key}: 철문 닫기` : '레버 다시 쓰려면 잠깐 기다려요';
+    }
     const center = $('rd-center');
     const notice = $('rd-notice');
     const resultEl = $('rd-result');
