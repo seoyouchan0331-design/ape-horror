@@ -620,7 +620,6 @@ export class Round {
     const at = this.posOf(p);
     if (reason.includes('머리')) {
       this.d.fx.hush(p.id);
-      this.d.fx.sfx('gush', at, 1, 1, 0);
     } else this.d.fx.voice(p.id, 'death', at, p.voice);
     p.voicePri = 5;
     p.voiceAt = Infinity;
