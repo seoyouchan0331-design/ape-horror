@@ -4,6 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { move } from '../config/movement';
 import { KeyboardInput, type KeyEventInfo } from '../input/keyboard';
 import { TouchInput } from '../input/touch';
+import { MobileControls, looksLikePhone, mobileWanted, setMobileWanted } from '../input/mobileControls';
 import { buildLevel, SPAWN } from './level';
 import { Player } from './player';
 import { Feedback } from './feedback';
@@ -68,6 +69,11 @@ export async function startGame(app: HTMLElement) {
       손은 자동 선택 (방금 안 민 쪽 손, <b>Shift</b>로 직접 바꾸기도 가능) · 누른 채 대상 위로 밀면 쥠 · 시점: <b>두 손가락 드래그</b> (PC: 마우스 오른쪽 드래그 / 화살표 키) · <b>V</b> 또는 👁 버튼: 1인칭/3인칭<br/>
       무기: <b>R</b> 꺼내기/넣기 · <b>T</b> 종류 바꾸기 · <b>화면 아무 데나 누르고 움직이기</b> = 무기가 그만큼 움직임 (앞에 인형이 있으면 앞뒤 거리는 자동으로 맞춰짐) · <b>빠르게 휘두르면 강타 한방</b> · <b>더블탭</b> 꽂힌/물린 부위 빼기
     </div>
+    <div id="hud-help-m" class="hud" hidden>
+      <b>왼팔·오른팔 버튼 번갈아 누르기</b> = 달리기 · <b>둘 다 꾹 → 떼기</b> = 점프 · 벽 앞에서 누르기 = 벽 타기<br/>
+      팔 버튼을 <b>누른 채 옆으로 밀기</b> = 방향 돌리기 (또는 화면 <b>두 손가락 드래그</b>)<br/>
+      화면을 <b>누르고 끌기</b> = 손으로 쥐기 · <b>빠르게 끌다 떼기</b> = 던지기 · <b>두 번 톡톡</b> = 놓기 · 🔪 무기 · 🔁 종류 · ✋ 손 바꾸기
+    </div>
     <div id="buttons">
       <button id="btn-mic" hidden>🎤 마이크 끄기</button>
       <button id="btn-help">?</button>
@@ -82,6 +88,7 @@ export async function startGame(app: HTMLElement) {
         <button id="btn-ai">AI랑 하기</button>
         <div class="maps" id="map-pick"><span>맵</span><button data-map="random">무작위</button><button data-map="office">노란 사무실</button><button data-map="pool">물에 잠긴 수영장</button></div>
         <button id="btn-solo">연습장</button>
+        <button id="btn-mobile" class="sub">📱 폰 조작</button>
       </div>
       <div class="tap" id="start-tap">불러오는 중…</div>
       <button id="btn-info" class="corner">i</button>
@@ -160,6 +167,10 @@ export async function startGame(app: HTMLElement) {
   const touch = new TouchInput($('touch-layer'));
   const keyQueue: KeyEventInfo[] = [];
   keyboard.onEvent((e) => keyQueue.push(e));
+  // 폰 조작 (화면 버튼): 주소 ?mobile 또는 시작 화면 버튼으로 켬
+  const isMobile = mobileWanted();
+  const mobile = isMobile ? new MobileControls(app, keyboard) : null;
+  if (mobile) mobile.onLook = (dx, dy) => rig.rotate(-dx * move.mobileLookSpeed, dy * move.mobileLookSpeed * 0.6);
   // 손 조작: 한 손가락 = 손, 두 손가락 = 시점 (기획서 3.2)
   const hands = new HandController(world, rig.camera, player, grabbables, handholds, fx, touch, scene);
   hands.throwGroup = (b) => allDolls().find((r) => r.partOf(b))?.connectedBodies(b) ?? [];
@@ -264,6 +275,7 @@ export async function startGame(app: HTMLElement) {
   overlay.addEventListener('pointerdown', (e) => e.stopPropagation());
   codeInput.addEventListener('input', () => (codeInput.value = cleanRoomCode(codeInput.value)));
   const begin = (mode: 'ai' | 'solo' | 'host' | 'join') => {
+    if (isMobile) void MobileControls.goFullscreen();
     let code = '';
     if (mode === 'join') {
       code = cleanRoomCode(codeInput.value);
@@ -306,6 +318,14 @@ export async function startGame(app: HTMLElement) {
   };
   pickMap(localStorage.getItem(MAP_KEY) ?? 'random');
   for (const b of document.querySelectorAll<HTMLButtonElement>('#map-pick button')) b.onclick = () => pickMap(b.dataset.map!);
+  // 폰 조작 켜기/끄기 (다시 불러와서 적용). 폰처럼 보이는데 꺼져 있으면 눈에 띄게
+  const mb = $('btn-mobile');
+  mb.textContent = isMobile ? '📱 폰 조작 켜짐 (끄기)' : '📱 폰 조작 켜기';
+  if (!isMobile && looksLikePhone()) mb.classList.add('hint');
+  mb.onclick = () => {
+    setMobileWanted(!isMobile);
+    location.href = location.pathname + (isMobile ? '?pc' : '?mobile');
+  };
   $('btn-ai').onclick = () => begin('ai');
   $('btn-solo').onclick = () => begin('solo');
   $('btn-host').onclick = () => begin('host');
@@ -324,7 +344,9 @@ export async function startGame(app: HTMLElement) {
   const chargeBar = chargeEl.firstElementChild as HTMLElement;
 
   function updateHud(now: number) {
-    $('hud-help').hidden = !(helpPinned || now < helpUntil);
+    const helpOn = helpPinned || now < helpUntil;
+    $('hud-help').hidden = !helpOn || isMobile;
+    $('hud-help-m').hidden = !helpOn || !isMobile;
     $('hud-stats').hidden = round!.active && !move.showDebugHud; // 술래 판에서는 개발용 정보 숨김 (튜닝에서 켬)
     const v = player.body.linvel();
     $('st-state').textContent = stateNames[player.state];

@@ -208,6 +208,7 @@ const defs = {
   cameraHeight: { label: '카메라 높이 (m)', group: '카메라·손맛', min: 0, max: 3, step: 0.05, def: 1.1 },
   cameraShoulder: { label: '어깨 옆 거리 (m)', group: '카메라·손맛', min: -1.5, max: 1.5, step: 0.05, def: 0.55 },
   cameraTouchSpeed: { label: '시점 드래그 감도', group: '카메라·손맛', min: 0.001, max: 0.02, step: 0.0005, def: 0.006 },
+  mobileLookSpeed: { label: '폰 조작: 팔 버튼 밀어서 시점 돌리는 감도', group: '카메라·손맛', min: 0.001, max: 0.03, step: 0.0005, def: 0.009 },
   cameraKeySpeed: { label: '화살표 키 회전 속도 (PC용)', group: '카메라·손맛', min: 0.5, max: 5, step: 0.1, def: 2.2 },
   speedFovBoost: { label: '빠를 때 시야 넓어짐 (도, 속도감)', group: '카메라·손맛', min: 0, max: 40, step: 1, def: 18 },
   speedFovAt: { label: '시야가 최대로 넓어지는 속도 (m/s)', group: '카메라·손맛', min: 3, max: 30, step: 0.5, def: 13 },

@@ -493,3 +493,90 @@ html, body {
 #start-overlay .lobby .maps span { color: #d8ece8; font-size: 15px; margin-right: 2px; }
 #start-overlay .lobby .maps button { min-width: 0; font-size: 14px; padding: 6px 10px; background: #13292a; color: #d8ece8; border: 1px solid #2f5a5a; font-weight: 400; }
 #start-overlay .lobby .maps button.on { background: #f2c94c; color: #1b1b1b; border-color: #f2c94c; font-weight: 700; }
+
+/* ---------------- 폰 조작 (화면 버튼) ---------------- */
+#mobile-ctl { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+#mobile-ctl button {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  font-family: var(--pixel, inherit);
+  color: #fff0b0;
+  background: rgba(40, 30, 10, 0.45);
+  border: 3px solid rgba(242, 201, 76, 0.75);
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+}
+#mobile-ctl button.down { background: rgba(242, 201, 76, 0.6); color: #1b1b1b; transform: translateY(3px); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); }
+#mobile-ctl .arm {
+  position: absolute;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  width: min(130px, 30vh);
+  height: min(130px, 30vh);
+  border-radius: 50%;
+  font-size: 18px;
+}
+#mobile-ctl .arm.left { left: calc(18px + env(safe-area-inset-left)); }
+#mobile-ctl .arm.right { right: calc(18px + env(safe-area-inset-right)); }
+#mobile-ctl .arm span { pointer-events: none; }
+#mobile-ctl .arm::after { content: '◀ ▶'; display: block; font-size: 11px; opacity: 0.6; margin-top: 4px; pointer-events: none; }
+#mobile-ctl .small {
+  position: absolute;
+  right: calc(18px + env(safe-area-inset-right));
+  bottom: calc(min(130px, 30vh) + 26px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+}
+#mobile-ctl .small button { width: 54px; height: 54px; border-radius: 12px; font-size: 20px; line-height: 1; padding: 0; }
+#mobile-ctl .small small { display: block; font-size: 10px; margin-top: 2px; }
+#rotate-hint { display: none; }
+@media (orientation: portrait) {
+  body.mobile #rotate-hint {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    pointer-events: auto;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(10, 8, 2, 0.94);
+    color: #fff0b0;
+    font-size: 22px;
+    line-height: 1.6;
+  }
+}
+body.mobile #hud-stats, body.mobile #hud-fps { display: none; }
+body.mobile #buttons { gap: 5px; right: calc(8px + env(safe-area-inset-right)); }
+body.mobile #buttons button { font-size: 12px; padding: 6px 8px; }
+body.mobile #btn-respawn, body.mobile #btn-dummy { font-size: 11px; }
+body.mobile #hud-round { transform: translateX(-50%) scale(0.72); transform-origin: top center; }
+body.mobile #hud-dummy { transform: scale(0.8); transform-origin: top right; top: calc(env(safe-area-inset-top) + 46px); }
+body.mobile #hud-help-m {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: min(60vw, 560px);
+  font-size: 11px;
+  color: #9fc6c0;
+  pointer-events: none;
+}
+body.mobile #hud-help-m b { color: #f2c94c; }
+#hud-help-m[hidden] { display: none !important; }
+#start-overlay .lobby button.hint { border-color: #f2c94c; box-shadow: 0 0 14px rgba(242, 201, 76, 0.7); }
+/* 낮은 화면 (폰 가로): 시작 화면 줄이기 */
+@media (max-height: 500px) {
+  #start-overlay .title { font-size: clamp(32px, 9vh, 64px); }
+  #start-overlay .lobby { gap: 6px; margin: 8px 0; }
+  #start-overlay .lobby button, #start-overlay .lobby button.sub { font-size: 18px; padding: 8px 14px; min-width: min(300px, 60vw); }
+  #start-overlay .lobby .maps button { font-size: 12px; padding: 4px 8px; min-width: 0; }
+}
+/* 폰: 글자·버튼 줄이기 */
+body.mobile #buttons button { font-size: 10px; padding: 4px 7px; border-width: 2px; }
+body.mobile #hud-round .timer { font-size: 40px; }
+body.mobile #rd-center { font-size: 20px; top: 56%; }
+body.mobile #rd-center b { font-size: 28px; }
+body.mobile #rd-center small { font-size: 12px; }
+body.mobile #rd-result .res-panel { transform: scale(0.75); transform-origin: center; }

@@ -56,6 +56,16 @@ export class KeyboardInput {
     this.emit({ code: e.code, action, down: false, time: performance.now() });
   };
 
+  /** 화면 버튼(폰 조작)이 보내는 가짜 키 입력: 진짜 키와 똑같이 처리 */
+  virtual(code: string, down: boolean) {
+    const action = this.bindings[code] ?? null;
+    if (down) {
+      if (this.held.has(code)) return;
+      this.held.add(code);
+    } else if (!this.held.delete(code)) return;
+    this.emit({ code, action, down, time: performance.now() });
+  }
+
   private releaseAll = () => {
     for (const code of [...this.held]) {
       this.held.delete(code);
