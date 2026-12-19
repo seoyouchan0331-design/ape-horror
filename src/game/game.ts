@@ -19,6 +19,7 @@ import { Multiplayer, makeRoomCode, cleanRoomCode } from '../net/multiplayer';
 import { Round } from './round';
 import { BACKROOMS, WATER_Y, buildFacility } from './facility';
 import { POOLROOMS } from './poolrooms';
+import { GIANT_HOUSE } from './gianthouse';
 import { Ambience } from './ambience';
 import { Abilities } from './abilities';
 import { Gore } from './gore';
@@ -84,7 +85,7 @@ export async function startGame(app: HTMLElement) {
       <div class="title">APE HORROR<small>가제 · 술래 모드</small></div>
       <div class="lobby" id="lobby" hidden>
         <button id="btn-ai">AI랑 하기</button>
-        <div class="maps" id="map-pick"><span>맵</span><button data-map="random">무작위</button><button data-map="office">노란 사무실</button><button data-map="pool">물에 잠긴 수영장</button></div>
+        <div class="maps" id="map-pick"><span>맵</span><button data-map="random">무작위</button><button data-map="office">노란 사무실</button><button data-map="pool">물에 잠긴 수영장</button><button data-map="house">거인의 집</button></div>
         <button id="btn-solo">연습장</button>
         <button id="btn-mobile" class="sub">📱 폰 조작</button>
       </div>
@@ -118,7 +119,7 @@ export async function startGame(app: HTMLElement) {
   const handholds = buildLevel(scene, world);
   const props = buildProps(scene, world);
   // 술래 맵 (7단계): 연습장에서 멀리 떨어진 곳에 미리 지어 둠
-  const maps = [buildFacility(scene, world, BACKROOMS), buildFacility(scene, world, POOLROOMS)];
+  const maps = [buildFacility(scene, world, BACKROOMS), buildFacility(scene, world, POOLROOMS), buildFacility(scene, world, GIANT_HOUSE)];
   for (const m of maps) props.push(...m.props);
 
   const fx = new Feedback(scene);

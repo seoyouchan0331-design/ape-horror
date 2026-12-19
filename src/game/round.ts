@@ -500,7 +500,7 @@ export class Round {
     if (phase === 'hunt') {
       if (this.monster) this.monster.lastLeadAt = -1e9; // 사냥 시작하자마자 생존자 쪽으로
       this.nextPingAt = now + move.pingIntervalSec * 1000;
-      this.blackoutAt = move.blackoutSec > 0 ? now + move.roundSeconds * 1000 * (0.25 + Math.random() * 0.4) : Infinity;
+      this.blackoutAt = move.blackoutSec > 0 ? now + move.roundSeconds * this.map.huntScale * 1000 * (0.25 + Math.random() * 0.4) : Infinity;
       this.d.fx.horn(false);
     }
     if (phase === 'hide') {
@@ -650,7 +650,7 @@ export class Round {
     // 단계 넘기기
     if (now >= this.phaseEnd) {
       if (this.phase === 'intro') this.setPhase('hide', now, move.hideSeconds);
-      else if (this.phase === 'hide') this.setPhase('hunt', now, move.roundSeconds);
+      else if (this.phase === 'hide') this.setPhase('hunt', now, move.roundSeconds * this.map.huntScale);
       else if (this.phase === 'hunt') this.finish(now, false);
       else if (this.phase === 'result') {
         this.newRound(now);

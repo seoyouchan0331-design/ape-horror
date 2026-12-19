@@ -17,6 +17,7 @@ import { Devices } from './devices';
  * A 넓은 홀 (위가 뚫린 2층 높이 공간, 기둥) · R/r 경사로 (ramps 목록에 방향)
  * w 얕은 물 · B 홀 안 얕은 물 (기둥) · P 깊은 풀 (바닥이 파여 있음, 남북 쪽은 완만한 비탈)
  * D 철문 (레버로 셔터 내림) · G 유리 칸막이 (부딪히면 깨짐) — 벽 줄 사이 한 칸 틈에 (devices.ts)
+ * K 큰 가구 자리 (바닥만 깔림, 못 지나감 — 모양·충돌은 맵의 decorate가 만듦)
  *
  * 위층 격자 (바닥 높이 FLOOR2): # 막힘 · . 바닥 · V 아래층이 뚫린 곳(난간) · v 경사로 위 뚫린 곳
  */
@@ -91,6 +92,14 @@ export interface MapDef {
   /** 위층 칸에서 이 방향으로는 난간을 안 둠 ("x,z,dx,dz") — 다이빙대 끝 등 */
   openRails?: string[];
   light: { hemi: number; sky: number; ground: number; dir: number; dirColor: number; bg: number; fogNear: number; fogFar: number };
+  /** 맨 위 천장 높이 (기본 TOP) */
+  top?: number;
+  /** 위층 가장자리 난간 (기본 있음). false = 없음 (가구 윗면에서 뛰어내릴 수 있게) */
+  rails?: boolean;
+  /** 천장 형광등 판 (기본 있음). false = 없음 (조명은 decorate가) */
+  panels?: boolean;
+  /** 이 맵의 사냥 시간 배수 (기본 1) */
+  huntScale?: number;
   /** 맵마다 다른 꾸밈. 매 화면 움직이는 것이 있으면 함수를 돌려줌 */
   decorate?: (k: BuildKit) => ((now: number, dt: number) => void) | void;
 }
@@ -426,6 +435,8 @@ export interface Facility {
   /** 정전: 불이 다 꺼짐 (켜면 원래대로) */
   setDark(scene: THREE.Scene, on: boolean): void;
   readonly dark: boolean;
+  /** 이 맵의 사냥 시간 배수 */
+  huntScale: number;
   /** 깜빡임·물결 등 (매 화면) */
   updateFlicker(now: number, dt?: number): void;
   /** 카메라가 물속인지에 따라 화면 색 (물속이면 푸르고 뿌옇게) */
@@ -501,13 +512,14 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
 
   const W = nav.w * CELL;
   const D = nav.h * CELL;
+  const TOPV = def.top ?? TOP;
   const O = def.origin;
   // 바닥 (깊은 풀 자리는 비움) · 맨 위 천장
   runs(
     (x, z) => nav.gch(x, z) !== 'P',
     (x0, x1, z) => runBox(x0, x1, z, -0.5, 0, M('floor', C.floor)),
   );
-  box(O.x, TOP + 0.2, O.z, W, 0.4, D, M('ceiling', C.ceiling));
+  box(O.x, TOPV + 0.2, O.z, W, 0.4, D, M('ceiling', C.ceiling));
 
   // 아래층 벽 (바닥 ~ 위층 바닥판 밑) + 걸레받이
   const wallRuns: [number, number, number][] = [];
@@ -529,7 +541,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
     (x, z) => nav.uch(x, z) === '#',
     (x0, x1, z) => {
       upperWallRuns.push([x0, x1, z]);
-      runBox(x0, x1, z, FLOOR2, TOP, (x0 + z) % 2 === 0 ? M('wall2', C.wall2) : M('wall', C.wall));
+      runBox(x0, x1, z, FLOOR2, TOPV, (x0 + z) % 2 === 0 ? M('wall2', C.wall2) : M('wall', C.wall));
       box((cx(x0) + cx(x1)) / 2, FLOOR2 + 0.1, cz(z), (x1 - x0 + 1) * CELL + 0.05, 0.2, CELL + 0.05, C.base, false);
     },
   );
@@ -556,7 +568,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
       ]) {
         if (!voidAbove(x + dx, z + dz)) continue;
         if (rampTop.has(`${x},${z}`) && dz === 0 && nav.uch(x + dx, z) === 'v') continue;
-        if (openRails.has(`${x},${z},${dx},${dz}`)) continue;
+        if (openRails.has(`${x},${z},${dx},${dz}`) || def.rails === false) continue;
         rail(x, z, FLOOR2, dx, dz);
       }
     }
@@ -624,7 +636,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
       if ((x + z) % 2 !== 0) continue;
       const X = cx(x) + CELL / 2;
       const Z = cz(z) + CELL / 2;
-      box(X, TOP / 2, Z, 1.2, TOP, 1.2, M('pillar', C.pillar));
+      box(X, TOPV / 2, Z, 1.2, TOPV, 1.2, M('pillar', C.pillar));
       box(X, 0.1, Z, 1.26, 0.2, 1.26, C.base, false);
     }
 
@@ -710,7 +722,8 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
   const dead: THREE.Matrix4[] = [];
   for (const c of nav.cells(false)) {
     if (c.l === 0 && !voidAbove(c.x, c.z) && nav.gch(c.x, c.z) === 'o') continue;
-    const y = c.l === 0 && !voidAbove(c.x, c.z) ? LOW_CEIL - 0.03 : TOP - 0.03;
+    if (def.panels === false) break;
+    const y = c.l === 0 && !voidAbove(c.x, c.z) ? LOW_CEIL - 0.03 : TOPV - 0.03;
     for (const off of [-1.5, 1.5]) {
       const m = new THREE.Matrix4().makeTranslation(cx(c.x) + off, y, cz(c.z));
       ((c.x * 5 + c.z * 3 + c.l + (off > 0 ? 1 : 0)) % 9 === 0 ? dead : lit).push(m);
@@ -742,7 +755,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
     const X = cx(x) + dx * CELL;
     const Z = cz(z) + dz * CELL;
     const y0 = l === 1 ? FLOOR2 : nav.groundAt(X, Z);
-    const ceil = l === 1 || voidAbove(x, z) ? TOP : LOW_CEIL;
+    const ceil = l === 1 || voidAbove(x, z) ? TOPV : LOW_CEIL;
     if (k === 'crate') {
       box(X, y0 + 0.45, Z, 0.9, 0.9, 0.9, C.cardboard);
       box(X, y0 + 0.9, Z, 0.92, 0.04, 0.2, C.base, false);
@@ -854,6 +867,7 @@ export function buildFacility(scene: THREE.Scene, world: RAPIER.World, def: MapD
     },
     id: def.id,
     name: def.name,
+    huntScale: def.huntScale ?? 1,
     nav,
     monsterSpawn,
     survivorSpawn,
