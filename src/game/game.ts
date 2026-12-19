@@ -127,7 +127,8 @@ export async function startGame(app: HTMLElement) {
 
   // 더미 인형 (3단계). 판정은 ragdoll.ts, 연출(소리·먼지)은 여기서 연결 (기획서 6.6: 판정과 연출 분리)
   const ragdoll = new Ragdoll(world, scene, DUMMY_HOME, {
-    detach: (_p, at) => fx.snap(at),
+    detach: (_p, at, why) => (why === 'cut' ? fx.cut(at) : fx.snap(at)),
+    sliced: (_p, at) => fx.cut(at),
     destroy: (_p, at) => fx.crunch(at),
     hit: (_p, at, s) => fx.hit(at, s),
     death: () => {},
@@ -640,6 +641,8 @@ export async function startGame(app: HTMLElement) {
     net.update(dt);
     player.render(dt, now);
     round!.render(dt, now);
+    fx.listener.copy(rig.camera.position);
+    fx.listenerYaw = rig.yaw;
     ambience.update(dt, now, round!);
     // 새 판이 시작되면 카메라를 내 몸이 보는 쪽으로 (몬스터는 반대편 끝에서 시작함)
     if (round!.roundNo !== seenRound) {

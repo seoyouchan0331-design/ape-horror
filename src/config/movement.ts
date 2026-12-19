@@ -105,9 +105,11 @@ const defs = {
   survivorWallGrab: { label: '생존자: 화면 눌러 벽·철봉 잡기 (0 = 안 잡음, 1 = 잡음, 술래 판에서만. 연습장은 항상 잡음)', group: '술래 (AI 판)', min: 0, max: 1, step: 1, def: 0 },
   monsterGrabAssist: { label: '내가 몬스터: 생존자를 쥘 때 조준 보조 반경 배율', group: '술래 (AI 판)', min: 1, max: 4, step: 0.1, def: 2 },
   aiCatchRange: { label: 'AI 몬스터가 잡는 거리 (m)', group: '술래 (AI 판)', min: 0.8, max: 3, step: 0.1, def: 1.3 },
-  aiStepMs: { label: 'AI 몬스터: 처형 중 무기 공격 사이 간격 (ms)', group: '술래 (AI 판)', min: 100, max: 3000, step: 50, def: 650 },
+  aiStepMs: { label: 'AI 몬스터: 처형 중 무기 공격 사이 간격 (ms)', group: '술래 (AI 판)', min: 100, max: 3000, step: 50, def: 420 },
+  aiHunchSec: { label: 'AI 몬스터 "감": 이 시간(초) 동안 단서가 없으면 가장 가까운 생존자 근처로 찾아감 (0 = 끔)', group: '술래 (AI 판)', min: 0, max: 60, step: 1, def: 6 },
+  aiHunchFuzz: { label: 'AI 몬스터 "감"이 어긋나는 거리 (m, 클수록 부정확)', group: '술래 (AI 판)', min: 0, max: 20, step: 0.5, def: 4 },
   aiStrikeExtra: { label: 'AI 몬스터: 잡는 거리보다 이만큼(m) 더 먼 생존자도 무기로 쳐서 쓰러뜨림', group: '술래 (AI 판)', min: 0, max: 3, step: 0.1, def: 1.0 },
-  aiKillDelayMs: { label: 'AI 몬스터가 잡고 첫 무기 공격까지 (ms)', group: '술래 (AI 판)', min: 200, max: 6000, step: 100, def: 900 },
+  aiKillDelayMs: { label: 'AI 몬스터가 잡고 첫 무기 공격까지 (ms)', group: '술래 (AI 판)', min: 100, max: 6000, step: 50, def: 350 },
   netSendHz: { label: '내 위치를 1초에 몇 번 보낼지', group: '멀티', min: 5, max: 60, step: 1, def: 20 },
   remoteSmooth: { label: '다른 사람 움직임을 따라가는 빠르기 (클수록 즉각, 작을수록 부드러움)', group: '멀티', min: 2, max: 40, step: 1, def: 14 },
   voiceNear: { label: '음성: 이 거리(m) 안에서는 최대 음량', group: '멀티', min: 0, max: 20, step: 0.5, def: 3 },
@@ -194,6 +196,7 @@ const defs = {
   // ---- 수영장 맵 (8단계 C) ----
   waterDrag: { label: '얕은 물 저항 (클수록 물에서 느림, 1초에 줄어드는 비율)', group: '맵', min: 0, max: 6, step: 0.1, def: 1.4 },
   waterDragDeep: { label: '깊은 풀 저항 (헤엄치듯 느림)', group: '맵', min: 0, max: 10, step: 0.1, def: 3.2 },
+  monsterWaterDrag: { label: '몬스터가 물에서 느려지는 정도 (생존자 대비, 몸이 커서 덜 느려짐)', group: '맵', min: 0, max: 1.5, step: 0.05, def: 0.45 },
   waterHideRange: { label: '깊은 물속에 잠긴 몸이 보이는 거리 (m)', group: '맵', min: 0, max: 30, step: 0.5, def: 5 },
 
   // ---- 화면 (성능) ----
@@ -204,6 +207,8 @@ const defs = {
   // ---- 소리 · 분위기 (7단계) ----
   ambienceVolume: { label: '배경음 (형광등 윙윙·지직) 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.6 },
   stepVolume: { label: '다른 유인원 발소리 크기 (몬스터는 멀리서도 쿵쿵)', group: '소리', min: 0, max: 1, step: 0.05, def: 0.7 },
+  goreVolume: { label: '잔혹 소리 (뼈·살·피·비명) 전체 크기', group: '소리', min: 0, max: 2, step: 0.05, def: 1 },
+  voiceVolume: { label: '비명·신음 크기', group: '소리', min: 0, max: 2, step: 0.05, def: 0.9 },
   heartbeatVolume: { label: '심장 박동 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.8 },
   heartRange: { label: '몬스터가 이 거리(m) 안이면 심장이 뜀', group: '소리', min: 5, max: 60, step: 1, def: 28 },
   fearVignette: { label: '몬스터가 가까우면 화면 가장자리 붉어짐·흔들림 세기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.8 },

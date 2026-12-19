@@ -13,6 +13,7 @@ import type { Prop } from './props';
 import type { Hand } from './hand';
 import { CELL, WATER_Y, type Facility } from './facility';
 import type { Door } from './devices';
+import type { VoiceKind } from './goreSound';
 import { QUERY_NO_HANDS } from './physicsGroups';
 
 /**
@@ -72,6 +73,14 @@ export interface Participant {
   lastMonsterDist: number;
   /** 물에 들어가 있는지 (첨벙 소리용) */
   wet: boolean;
+  /** 몬스터: 마지막으로 생존자 단서(봄·들음·핑)를 얻은 시각 → 오래 없으면 "감"으로 찾아감 */
+  lastLeadAt: number;
+  /** 목소리 높낮이 (비명·신음) */
+  voice: number;
+  /** 다음 신음·비명을 낼 수 있는 시각 */
+  voiceAt: number;
+  /** 지금 내는 소리의 세기 순위 (더 센 소리만 끊고 들어감) */
+  voicePri: number;
 }
 
 interface AiHold {
@@ -222,12 +231,30 @@ export class Round {
       searchUntil: 0,
       lastMonsterDist: 1e9,
       wet: false,
+      lastLeadAt: 0,
+      voicePri: 0,
+      voice: 0.85 + ((id * 0.37) % 1) * 0.35,
+      voiceAt: 0,
     };
     const fx = this.d.fx;
     p.doll = new Ragdoll(this.d.world, this.d.scene, this.map.survivorSpawn, {
-      detach: (_part, at) => fx.snap(at),
-      destroy: (_part, at) => fx.crunch(at),
-      hit: (_part, at, s) => fx.hit(at, s),
+      detach: (_part, at, why) => {
+        if (why === 'cut') fx.cut(at);
+        else fx.snap(at);
+        this.cry(p, 'scream');
+      },
+      sliced: (_part, at) => {
+        fx.cut(at);
+        this.cry(p, 'scream');
+      },
+      destroy: (_part, at) => {
+        fx.crunch(at);
+        this.cry(p, 'scream');
+      },
+      hit: (_part, at, s) => {
+        fx.hit(at, s);
+        if (s > 0.35) this.cry(p, s > 0.8 ? 'pain' : 'grunt');
+      },
       death: (reason) => this.onDeath(p, reason),
     });
     p.doll.setActive(false);
@@ -468,6 +495,7 @@ export class Round {
     const frozenAll = phase === 'intro' || phase === 'result';
     for (const p of this.list) p.ape.frozen = frozenAll || (phase === 'hide' && p.role === 'monster');
     if (phase === 'hunt') {
+      if (this.monster) this.monster.lastLeadAt = -1e9; // 사냥 시작하자마자 생존자 쪽으로
       this.nextPingAt = now + move.pingIntervalSec * 1000;
       this.blackoutAt = move.blackoutSec > 0 ? now + move.roundSeconds * 1000 * (0.25 + Math.random() * 0.4) : Infinity;
       this.d.fx.horn(false);
@@ -532,6 +560,7 @@ export class Round {
     }
     p.life = 'caught';
     this.d.fx.caught(at);
+    this.cry(p, 'scream');
     if (p.isMe) this.say('잡혔다! 스스로는 못 빠져나가요… (말은 할 수 있음)', 3000);
   }
 
@@ -555,6 +584,7 @@ export class Round {
     if (!this.active || p.role !== 'survivor' || p.life === 'dead') return;
     p.life = 'dead';
     p.deathReason = reason;
+    this.deathSound(p, reason);
     if (this.monster) this.monster.kills++;
     this.say(p.isMe ? `죽었어요 (${reason}) — 몬스터 시점으로 관전` : `${p.name} 처치됨 (${reason})`, 2500);
   }
@@ -571,6 +601,32 @@ export class Round {
       if (w.impaledPart?.owner === p.doll || w.clampedPart?.owner === p.doll) return true;
     }
     return false;
+  }
+
+  /** 비명·신음 (세기 순위가 높은 소리는 낮은 소리를 끊고 들어감) */
+  private cry(p: Participant, kind: VoiceKind, force = false) {
+    if (p.role !== 'survivor' || p.life === 'dead' || p.doll.dead) return;
+    const now = performance.now();
+    const pri = { groan: 1, grunt: 2, pain: 3, scream: 4, death: 5 }[kind];
+    if (!force && now < p.voiceAt && pri <= p.voicePri) return;
+    const len = { groan: 1300, grunt: 350, pain: 750, scream: 2300, death: 2400 }[kind];
+    p.voicePri = pri;
+    p.voiceAt = now + len * (0.85 + Math.random() * 0.4);
+    this.d.fx.voice(p.id, kind, this.posOf(p), p.voice);
+  }
+
+  /** 죽을 때: 머리가 없으면 소리 없이 피만, 아니면 꾸르륵. 그 뒤 피 떨어지는 소리 */
+  private deathSound(p: Participant, reason: string) {
+    const at = this.posOf(p);
+    if (reason.includes('머리')) {
+      this.d.fx.hush(p.id);
+      this.d.fx.sfx('gush', at, 1, 1, 0);
+    } else this.d.fx.voice(p.id, 'death', at, p.voice);
+    p.voicePri = 5;
+    p.voiceAt = Infinity;
+    for (let i = 0; i < 7; i++) {
+      setTimeout(() => this.active && this.d.fx.sfx('drip', this.posOf(p), 0.6, 0.8 + Math.random() * 0.5, 0), 600 + i * (350 + Math.random() * 600));
+    }
   }
 
   private say(text: string, ms: number) {
@@ -656,7 +712,11 @@ export class Round {
       if (this.heldByMonster(p)) {
         p.life = 'caught';
         p.releasedAt = now;
+        // 잡혀 있는 동안: 비명 → 숨 헐떡이며 또 비명
+        if (now >= p.voiceAt) this.cry(p, Math.random() < 0.7 ? 'scream' : 'pain', true);
       } else {
+        // 쓰러져 있으면 가끔 신음
+        if (p.life === 'down' && now >= p.voiceAt && Math.random() < 0.02) this.cry(p, 'groan', true);
         if (p.life === 'caught') {
           p.life = 'down';
           p.releasedAt = now;
@@ -742,8 +802,9 @@ export class Round {
   /** 큰 소리: AI 몬스터가 들으면 그쪽으로 달려감 */
   noise(at: THREE.Vector3, range: number) {
     const m = this.monster;
-    if (!m || m.isMe || this.phase !== 'hunt' || this.aiHold) return;
+    if (!m || m.isMe || this.phase !== 'hunt') return;
     if (this.posOf(m).distanceTo(at) > range) return;
+    m.lastLeadAt = performance.now();
     m.lastSeen = at.clone();
     m.rushing = true;
     m.goal = null;
@@ -787,7 +848,8 @@ export class Round {
       p.wet = wet;
       if (!wet) continue;
       const deep = depth > 0.8;
-      const k = deep ? move.waterDragDeep : move.waterDrag;
+      // 몬스터는 몸이 커서 물을 헤치고 감 (덜 느려짐)
+      const k = (deep ? move.waterDragDeep : move.waterDrag) * (p.role === 'monster' ? move.monsterWaterDrag : 1);
       const f = Math.exp(-k * dt);
       const fy = deep && t.y < WATER_Y ? Math.exp(-2.5 * dt) : 1;
       b.setLinvel({ x: v.x * f, y: v.y * fy, z: v.z * f }, true);
@@ -810,6 +872,7 @@ export class Round {
         this.monster.goal = null;
         this.monster.rushing = true;
         this.monster.pathAt = 0;
+        this.monster.lastLeadAt = now;
       }
     }
   }
@@ -1040,41 +1103,24 @@ export class Round {
     }
     const mPos = this.posOf(m);
 
-    // 잡고 있는 중: 멈춰서 앞에 들고 있다가 처치
-    if (this.aiHold) {
-      drv.stop(now);
-      const h = this.aiHold;
-      const fwd = m.ape.forward(new THREE.Vector3());
-      const k = m.ape.size;
-      h.hand.setTarget(mPos.clone().addScaledVector(fwd, 0.75 * k).add(new THREE.Vector3(0, 0.35 * k, 0)));
-      if (h.killAt && now >= h.killAt) {
-        // 무기로 한 번씩 공격 (팔다리부터 → 마지막에 처치). 창으로 벽에 박으면 바로 놓음
-        const r = this.aiKill(h.victim, h.step++);
-        if (r === 'pinned') {
-          this.releaseAiHold();
-          return;
-        }
-        if (r === 'done' || h.victim.life === 'dead') {
-          h.killAt = 0;
-          h.dropAt = now + 900;
-        } else h.killAt = now + move.aiStepMs;
-      }
-      // 놓친 경우(부위가 떨어져 나가 손에 부위만 남은 것 포함)나 처치 후 잠시 뒤 → 놓고 다시 사냥
-      const lost = h.hand.hold !== 'object' || h.victim.life === 'free';
-      if (lost || (h.dropAt && now >= h.dropAt)) this.releaseAiHold();
-      return;
-    }
-
-    // 목표: 보이는 가장 가까운 생존자 (쓰러진 인형 포함)
+    // 목표: 보이는 생존자 중 가장 가까운 (쓰러진 인형은 도망 못 가니 조금 뒤로 미룸)
     let target: Participant | null = null;
     let td = 1e9;
+    let tScore = 1e9;
     for (const s of this.survivors) {
       if (s.life === 'dead' || s.life === 'caught') continue;
-      const d = this.posOf(s).distanceTo(mPos);
-      if (d < td && this.canSee(m, s)) {
+      if (this.aiHold?.victim === s) continue;
+      const d = this.flatDist(this.posOf(s), mPos);
+      const score = d + (s.life === 'down' ? 4 : 0);
+      if (score < tScore && this.canSee(m, s)) {
+        tScore = score;
         td = d;
         target = s;
       }
+    }
+    if (target) {
+      m.lastLeadAt = now;
+      this.hunchStreak = 0;
     }
     // 안 보여도 들림: 달리는 생존자 발소리 (벽 너머로도)
     if (!target) {
@@ -1089,9 +1135,51 @@ export class Round {
           m.lastSeen = this.posOf(s);
           m.rushing = true;
           m.goal = null;
+          m.lastLeadAt = now;
         }
       }
     }
+    // 오래 단서가 없으면: "감" — 가장 가까운 생존자 근처(정확하진 않음)로 찾아감
+    if (!target && !m.lastSeen && move.aiHunchSec > 0 && now - m.lastLeadAt > move.aiHunchSec * 1000) {
+      const h = this.hunchPoint(mPos);
+      this.hunchStreak++;
+      if (h) {
+        m.lastSeen = h;
+        m.rushing = true;
+        m.goal = null;
+        m.pathAt = 0;
+      }
+      m.lastLeadAt = now;
+    }
+
+    // 잡고 있는 중: 멈추지 않고 다음 생존자 쪽으로 걸어가면서 처형
+    if (this.aiHold) {
+      const h = this.aiHold;
+      const fwd = m.ape.forward(new THREE.Vector3());
+      const k = m.ape.size;
+      h.hand.setTarget(mPos.clone().addScaledVector(fwd, 0.75 * k).add(new THREE.Vector3(0, 0.35 * k, 0)));
+      if (h.killAt && now >= h.killAt) {
+        // 다른 생존자가 가까이 보이면 빨리 끝냄 (시간 아끼기)
+        const hurry = !!target && target.life === 'free' && td < 25;
+        const r = this.aiKill(h.victim, hurry ? Math.max(h.step++, 2) : h.step++);
+        if (r === 'pinned') {
+          this.releaseAiHold();
+          return;
+        }
+        if (r === 'done' || h.victim.life === 'dead') {
+          h.killAt = 0;
+          h.dropAt = now + 250;
+        } else h.killAt = now + move.aiStepMs;
+      }
+      const lost = h.hand.hold !== 'object' || h.victim.life === 'free';
+      if (lost || (h.dropAt && now >= h.dropAt)) this.releaseAiHold();
+      // 들고 걸어감: 보이는 생존자 → 단서 → 제자리
+      const go = target && target.life === 'free' ? this.posOf(target) : m.lastSeen;
+      if (go && this.flatDist(go, mPos) > 2) this.navTo(m, go, now, dt, move.aiMonsterPushMs * 1.25, 1.2, false);
+      else drv.stop(now);
+      return;
+    }
+
     const chase = m.rushing || !!target ? move.aiMonsterChaseMs : move.aiMonsterPushMs;
     if (target) {
       // 달아나는 쪽을 조금 앞질러 기억 (모퉁이를 돌아도 따라감)
@@ -1112,7 +1200,7 @@ export class Round {
       const reach = move.aiCatchRange + (m.ape.size - 1) * RADIUS + (this.aiWeaponKind === 'spear' ? move.skewerReach : 0);
       // 무기가 닿는 거리면 달리는 생존자를 먼저 무기로 침 → 쓰러지면 잡음
       if (target.life === 'free' && td <= reach + move.aiStrikeExtra && now >= this.aiStrikeReady) {
-        this.aiStrikeReady = now + 900;
+        this.aiStrikeReady = now + 700;
         this.aiStrike(target);
         return;
       }
@@ -1121,12 +1209,14 @@ export class Round {
         m.rushing = false;
         return;
       }
-      // 가까우면 곧장, 멀면 길 따라 (모퉁이에 안 걸리게)
-      if (td < 5) drv.steer(this.posOf(target), now, dt, chase, 0.3);
-      else this.navTo(m, this.posOf(target), now, dt, chase, 0.3, false);
+      // 앞질러 가기: 달아나는 생존자는 0.4초 뒤 있을 곳으로 (뺑뺑이 방지)
+      const aim = this.posOf(target);
+      if (target.life === 'free' && td > 2) aim.add(new THREE.Vector3(tv.x, 0, tv.z).multiplyScalar(Math.min(0.4, td / 20)));
+      if (td < 5) drv.steer(aim, now, dt, chase, 0.1);
+      else this.navTo(m, aim, now, dt, chase, 0.3, false);
       return;
     }
-    // 못 보면: 마지막으로 본 곳 / 핑 / 소리 난 곳으로 전력 질주 → 도착하면 주변을 뒤짐 → 순찰
+    // 못 보면: 마지막으로 본 곳 / 핑 / 소리 / 감 → 전력 질주 → 도착하면 주변을 뒤짐 → 순찰
     if (m.lastSeen) {
       if (this.navTo(m, m.lastSeen, now, dt, chase, 1.2, false)) {
         m.lastSeen = null;
@@ -1144,8 +1234,44 @@ export class Round {
     if (this.navTo(m, m.goal, now, dt, move.aiMonsterPushMs, 1.2, false)) m.goal = null;
   }
 
+  /** 수평 거리 (층이 다르면 더 멀게 침) — 큰 몬스터와 바닥에 누운 인형 사이에서 높이 차로 못 잡던 문제 */
+  private flatDist(a: THREE.Vector3, b: THREE.Vector3) {
+    return Math.hypot(a.x - b.x, a.z - b.z) + Math.max(0, Math.abs(a.y - b.y) - 1.6) * 2;
+  }
+
+  /**
+   * 몬스터의 "감": 몬스터가 갈 수 있는 곳에 있는 생존자 중 길로 가장 가까운 사람 근처 (몇 m 어긋나게).
+   * 환풍구처럼 못 들어가는 곳에 숨은 사람은 다른 사람이 없을 때만 (입구에서 기다림).
+   */
+  private hunchPoint(from: THREE.Vector3) {
+    const nav = this.nav;
+    const steps = nav.distances(nav.nearestWalkable(from, false), false);
+    let best: THREE.Vector3 | null = null;
+    let bestScore = 1e9;
+    for (const s of this.survivors) {
+      if (s.life === 'dead' || s.life === 'caught') continue;
+      const p = this.posOf(s);
+      const cell = nav.nearestWalkable(p, false);
+      const st = steps.get(nav.key(cell));
+      if (st === undefined) continue;
+      const reachable = nav.center(cell).distanceTo(p) < CELL * 0.9;
+      const score = st + (reachable ? 0 : 30) + Math.random() * 3;
+      if (score < bestScore) {
+        bestScore = score;
+        best = reachable ? p : nav.center(cell);
+      }
+    }
+    if (!best) return null;
+    // 감이 빗나갈수록 점점 정확해짐
+    const off = move.aiHunchFuzz / (1 + Math.max(0, this.hunchStreak - 1) * 0.8);
+    const guess = best.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2 * off, 0, (Math.random() - 0.5) * 2 * off));
+    const c = nav.nearestWalkable(guess, false);
+    return steps.has(nav.key(c)) ? guess : best.clone();
+  }
+
   /** 몬스터가 최근에 지나간 칸 (순찰 때 안 간 곳 우선) */
   private visited = new Map<number, number>();
+  private hunchStreak = 0;
   private markVisited(pos: THREE.Vector3, now: number) {
     this.visited.set(this.nav.key(this.nav.nearestWalkable(pos, false)), now);
   }

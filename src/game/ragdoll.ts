@@ -88,7 +88,9 @@ export interface Chunk {
 }
 
 export interface RagdollEvents {
-  detach(part: Part, at: THREE.Vector3): void;
+  detach(part: Part, at: THREE.Vector3, why?: 'pull' | 'stretch' | 'destroyed' | 'cut'): void;
+  /** 식칼 궤적대로 잘림 */
+  sliced?(part: Part, at: THREE.Vector3): void;
   destroy(part: Part, at: THREE.Vector3): void;
   hit(part: Part, at: THREE.Vector3, strength: number): void;
   death(reason: string): void;
@@ -355,7 +357,7 @@ export class Ragdoll {
     p.attached = false;
     p.tension = 0;
     const at = v3(p.body.translation());
-    if (why !== 'destroyed') this.events.detach(p, at);
+    if (why !== 'destroyed') this.events.detach(p, at, why);
     gore()?.sever(p);
     if (p.name === 'head') this.die('머리가 떨어짐');
   }
@@ -495,6 +497,7 @@ export class Ragdoll {
     } else if (p.name === 'head' && offFrac >= 0.3) this.die('머리 절단');
     // 잘린 만큼 내구도도 줄어듦
     p.hp = Math.max(1, p.hp * keepFrac);
+    this.events.sliced?.(p, v3(p.body.translation()));
     return true;
   }
 

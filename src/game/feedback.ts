@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { move } from '../config/movement';
 import type { PlayerFeedback, Surface } from './player';
+import { GoreSound, type GoreSfx, type VoiceKind } from './goreSound';
 
 interface Dust {
   mesh: THREE.Mesh;
@@ -42,6 +43,7 @@ export class Feedback implements PlayerFeedback {
       this.noise = this.audio.createBuffer(1, len, this.audio.sampleRate);
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.gore = new GoreSound(this.audio, this.listener, () => this.listenerYaw);
     }
     void this.audio.resume();
   }
@@ -57,6 +59,25 @@ export class Feedback implements PlayerFeedback {
 
   /** 소리 듣는 위치 (내 몸). 다른 유인원 발소리 크기를 거리로 줄임 */
   readonly listener = new THREE.Vector3();
+  /** 듣는 방향 (카메라 yaw) — 소리 좌우 */
+  listenerYaw = 0;
+  /** 잔혹 소리·목소리 (goreSound.ts) */
+  private gore: GoreSound | null = null;
+
+  /** 잔혹 효과음 직접 재생 */
+  sfx(kind: GoreSfx, at: THREE.Vector3, vol = 1, rate = 1, gapMs = 40) {
+    this.gore?.play(kind, at, vol, rate, gapMs);
+  }
+
+  /** 비명·신음 (owner = 사람 번호, 한 사람은 한 번에 한 소리) */
+  voice(owner: number, kind: VoiceKind, at: THREE.Vector3, pitch = 1, vol = 1) {
+    this.gore?.voice(owner, kind, at, pitch, vol);
+  }
+
+  hush(owner: number) {
+    this.gore?.hush(owner);
+  }
+
   /** 내가 몬스터면 발소리가 무거움 */
   heavySteps = false;
 
@@ -141,8 +162,7 @@ export class Feedback implements PlayerFeedback {
 
   /** 찔림: 둔한 "푹" */
   stab(point: THREE.Vector3) {
-    this.tone(200, 80, 0.12, move.thumpVolume * 0.6);
-    this.noiseHit(700, 0.08, move.thumpVolume * 0.4);
+    this.sfx('stab', point, 1);
     this.spawnDust(point, 4);
   }
 
@@ -197,79 +217,67 @@ export class Feedback implements PlayerFeedback {
 
   /** 인형 부위가 떨어져 나감: 날카로운 "뚝" */
   snap(point: THREE.Vector3) {
-    this.tone(520, 90, 0.1, move.thumpVolume * 0.6);
-    this.noiseHit(2400, 0.07, move.thumpVolume * 0.5, 'highpass');
+    this.sfx('tear', point, 1, 1.15, 60);
+    this.sfx('bone', point, 0.9, 1, 30);
+    this.sfx('splat', point, 0.6, 1, 80);
+    this.spawnDust(point, 8);
+    this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
+  }
+
+  /** 칼로 베임: 날이 살을 가르는 소리 + 뼈 + 피 튐 */
+  cut(point: THREE.Vector3) {
+    this.sfx('slice', point, 1, 1, 30);
+    this.sfx('bone', point, 0.5, 1.2, 60);
+    this.sfx('splat', point, 0.7, 1, 80);
     this.spawnDust(point, 8);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
   }
 
   /** 인형 부위 파손(내구도 0): 둔탁한 "우직" */
   crunch(point: THREE.Vector3) {
-    this.tone(90, 40, 0.2, move.thumpVolume * 0.8);
-    this.noiseHit(500, 0.18, move.thumpVolume * 0.6);
+    this.sfx('crush', point, 1);
+    this.sfx('squelch', point, 0.7);
     this.spawnDust(point, 10);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 4);
   }
 
   /** 질척한 살 찢기는 소리 (잔혹 효과). 멀면 작게 */
   squish(point: THREE.Vector3, strength: number) {
-    const a = this.audio;
-    if (!a || !this.noise || a.state !== 'running') return;
-    const vol = move.thumpVolume * Math.min(1, strength) * Math.max(0, 1 - point.distanceTo(this.listener) / 30);
-    if (vol <= 0.01) return;
-    for (let i = 0; i < 2; i++) {
-      const src = a.createBufferSource();
-      src.buffer = this.noise;
-      src.playbackRate.value = 0.6 + Math.random() * 0.5;
-      const f = a.createBiquadFilter();
-      f.type = 'lowpass';
-      f.Q.value = 6;
-      const t0 = a.currentTime + i * 0.07;
-      f.frequency.setValueAtTime(1800 + Math.random() * 800, t0);
-      f.frequency.exponentialRampToValueAtTime(180, t0 + 0.22);
-      const g = a.createGain();
-      g.gain.setValueAtTime(vol * 0.9, t0);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
-      src.connect(f).connect(g).connect(a.destination);
-      src.start(t0);
-      src.stop(t0 + 0.3);
-    }
-    this.tone(130, 45, 0.18, vol * 0.5);
+    this.sfx('squelch', point, Math.min(1.3, 0.4 + strength * 0.6), 1, 50);
+    if (strength >= 1) this.sfx('splat', point, Math.min(1, strength * 0.6), 1, 80);
   }
 
   /** 망치로 산산조각: 뼈가 으스러지는 큰 소리 */
   crunchBig(point: THREE.Vector3) {
-    const vol = move.thumpVolume * Math.max(0, 1 - point.distanceTo(this.listener) / 40);
-    this.tone(70, 30, 0.35, vol);
-    this.noiseHit(700, 0.3, vol * 0.8);
-    for (let i = 0; i < 4; i++) setTimeout(() => this.noiseHit(2500 + Math.random() * 2000, 0.05, vol * 0.4, 'bandpass'), i * 35);
+    const vol = Math.max(0, 1 - point.distanceTo(this.listener) / 40);
+    this.sfx('crush', point, 1.3, 0.9, 0);
+    this.sfx('bone', point, 0.9, 0.85, 0);
+    this.sfx('splat', point, 1, 1, 0);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 6 * (vol > 0 ? 1 : 0));
   }
 
   /** 동맥에서 피 뿜는 소리 (쉬익) */
   spurt(point: THREE.Vector3, strength: number) {
-    const vol = move.thumpVolume * strength * Math.max(0, 1 - point.distanceTo(this.listener) / 15);
-    this.noiseHit(900, 0.16, vol * 0.5, 'bandpass');
+    this.sfx('gush', point, Math.min(1, 0.4 + strength), 1, 1400);
   }
 
   /** 인형에 큰 충격 (피해가 들어감) */
   hit(point: THREE.Vector3, strength: number) {
-    this.tone(150, 60, 0.08, move.thumpVolume * Math.min(0.7, 0.2 + strength * 0.5));
+    this.sfx('thud', point, Math.min(1, 0.25 + strength * 0.6), 1, 70);
     this.spawnDust(point, Math.round(2 + strength * 4));
   }
 
   /** 무기 타격: 약하면 "퍽", 강타면 "콰직" + 멈칫 + 크게 흔들림 */
   strike(point: THREE.Vector3, strong: boolean, strength: number) {
     if (strong) {
-      this.tone(120, 35, 0.3, move.thumpVolume);
-      this.noiseHit(900, 0.25, move.thumpVolume * 0.8);
-      this.noiseHit(3500, 0.08, move.thumpVolume * 0.5, 'highpass');
+      this.sfx('thud', point, 1, 0.9, 0);
+      this.sfx('squelch', point, 0.8, 1, 0);
+      this.noiseHit(3500, 0.05, move.thumpVolume * 0.3, 'highpass');
       this.spawnDust(point, 14);
       this.shake = Math.max(this.shake, move.shakeOnBeat * 7);
       this.hitStop = Math.max(this.hitStop, move.hitStopStrongMs / 1000);
     } else {
-      this.tone(180, 70, 0.1, move.thumpVolume * Math.min(0.8, 0.3 + strength * 0.5));
-      this.noiseHit(700, 0.08, move.thumpVolume * 0.4);
+      this.sfx('thud', point, Math.min(1, 0.4 + strength * 0.5), 1.1, 0);
       this.spawnDust(point, 4);
       this.shake = Math.max(this.shake, move.shakeOnBeat * (1 + strength * 2));
       this.hitStop = Math.max(this.hitStop, move.hitStopMs / 1000);
@@ -319,8 +327,7 @@ export class Feedback implements PlayerFeedback {
 
   /** 누가 잡힘 */
   caught(point: THREE.Vector3) {
-    this.tone(300, 90, 0.25, 0.25);
-    this.noiseHit(500, 0.15, 0.3);
+    this.sfx('thud', point, 0.9);
     this.spawnDust(point, 8);
   }
 
