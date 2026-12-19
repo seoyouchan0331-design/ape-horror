@@ -285,8 +285,9 @@ export class Feedback implements PlayerFeedback {
 
   // ---- 술래 판 (6단계) / 분위기 (7단계) ----
   /** 다른 유인원(AI) 발소리: 거리에 따라 작아짐. 몬스터는 무겁게 쿵쿵 */
-  remoteStep(point: THREE.Vector3, heavy: boolean, strength: number) {
-    const d = point.distanceTo(this.listener);
+  /** followed = 카메라가 따라가는 몸 (관전 중 몬스터): 귀 바로 옆이라 작게, 화면 안 흔듦 */
+  remoteStep(point: THREE.Vector3, heavy: boolean, strength: number, followed = false) {
+    const d = followed ? 6 : point.distanceTo(this.listener);
     const range = heavy ? 40 : 18;
     if (d > range) return;
     const fall = 1 - d / range;
@@ -294,7 +295,7 @@ export class Feedback implements PlayerFeedback {
     if (heavy) {
       this.tone(65, 28, 0.22, v * 0.8);
       this.noiseHit(300, 0.15, v * 0.5);
-      if (d < 10) this.shake += 0.012 * (1 - d / 10);
+      if (d < 10 && !followed) this.shake += 0.012 * (1 - d / 10);
     } else {
       this.tone(120, 50, 0.08, v * 0.35);
       this.noiseHit(700, 0.06, v * 0.3);

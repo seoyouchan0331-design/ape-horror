@@ -208,6 +208,7 @@ const defs = {
   ambienceVolume: { label: '배경음 (형광등 윙윙·지직) 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.6 },
   stepVolume: { label: '다른 유인원 발소리 크기 (몬스터는 멀리서도 쿵쿵)', group: '소리', min: 0, max: 1, step: 0.05, def: 0.7 },
   goreVolume: { label: '잔혹 소리 (뼈·살·피·비명) 전체 크기', group: '소리', min: 0, max: 2, step: 0.05, def: 1 },
+  voiceOn: { label: '비명·신음 켜기 (0 = 끔, 1 = 켬)', group: '소리', min: 0, max: 1, step: 1, def: 0 },
   voiceVolume: { label: '비명·신음 크기', group: '소리', min: 0, max: 2, step: 0.05, def: 0.9 },
   heartbeatVolume: { label: '심장 박동 크기', group: '소리', min: 0, max: 1, step: 0.05, def: 0.8 },
   heartRange: { label: '몬스터가 이 거리(m) 안이면 심장이 뜀', group: '소리', min: 5, max: 60, step: 1, def: 28 },

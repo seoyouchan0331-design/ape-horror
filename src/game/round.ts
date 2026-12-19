@@ -401,7 +401,10 @@ export class Round {
       const fb: PlayerFeedback = {
         ...SILENT,
         plant: (pt, _kind, s) => {
-          if (holder.p && holder.p.ape.active && this.active) this.d.fx.remoteStep(pt, holder.p.role === 'monster', s);
+          if (holder.p && holder.p.ape.active && this.active) {
+            const followed = this.meP.life === 'dead' && holder.p === this.monster;
+            this.d.fx.remoteStep(pt, holder.p.role === 'monster', s, followed);
+          }
         },
       };
       const ape = new Player(this.d.world, this.d.scene, new THREE.Vector3(0, -50 - i * 3, 0), fb);
@@ -605,6 +608,7 @@ export class Round {
 
   /** 비명·신음 (세기 순위가 높은 소리는 낮은 소리를 끊고 들어감) */
   private cry(p: Participant, kind: VoiceKind, force = false) {
+    if (!move.voiceOn) return; // 사용자 요청 "비명은 빼" (튜닝 "소리"에서 다시 켤 수 있음)
     if (p.role !== 'survivor' || p.life === 'dead' || p.doll.dead) return;
     const now = performance.now();
     const pri = { groan: 1, grunt: 2, pain: 3, scream: 4, death: 5 }[kind];
@@ -620,7 +624,7 @@ export class Round {
     const at = this.posOf(p);
     if (reason.includes('머리')) {
       this.d.fx.hush(p.id);
-    } else this.d.fx.voice(p.id, 'death', at, p.voice);
+    } else if (move.voiceOn) this.d.fx.voice(p.id, 'death', at, p.voice);
     p.voicePri = 5;
     p.voiceAt = Infinity;
     for (let i = 0; i < 7; i++) {
