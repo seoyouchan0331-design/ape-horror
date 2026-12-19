@@ -505,6 +505,8 @@ export class GoreSound {
   private voices = new Map<number, { src: AudioBufferSourceNode; gain: GainNode }>();
   private last = new Map<string, number>();
   private samples = new Map<string, AudioBuffer>();
+  /** 지금 나고 있는 효과음 (자리·끝나는 시각) */
+  private active: { kind: GoreSfx; at: THREE.Vector3; end: number }[] = [];
 
   constructor(private a: AudioContext, private listener: THREE.Vector3, private yaw: () => number) {
     this.master = a.createGain();
@@ -596,20 +598,36 @@ export class GoreSound {
   /** 잔혹 효과음 (뼈·살·피). minGapMs: 같은 소리가 너무 겹치지 않게 */
   play(kind: GoreSfx, at: THREE.Vector3, vol = 1, rate = 1, minGapMs = 40): void {
     const now = performance.now();
-    if (now - (this.last.get(kind) ?? -1e9) < minGapMs) return;
-    this.last.set(kind, now);
+    this.active = this.active.filter((x) => x.end > now);
+    const same = this.active.filter((x) => x.kind === kind);
+    // 같은 자리에서 같은 소리가 아직 나는 중이면 겹치지 않게 (다른 상처·다른 자리면 따로 남)
+    if (now - (this.last.get(kind) ?? -1e9) < minGapMs && same.some((x) => x.at.distanceTo(at) < 3)) return;
+    if (same.length >= 4) return; // 한꺼번에 너무 많이 겹치지 않게
     this.master.gain.value = move.goreVolume;
     const names = (SAMPLES[kind] ?? []).filter((n) => this.samples.has(n));
+    let buf: AudioBuffer;
+    let g: number;
+    let range: number;
+    let r = rate;
     if (names.length) {
       const nm = names[Math.floor(Math.random() * names.length)];
-      this.route(this.samples.get(nm)!, at, vol * SAMPLE_VOL[nm], 40, rate * rnd(0.92, 1.08));
-      return;
-    }
-    if (kind === 'burst') {
+      buf = this.samples.get(nm)!;
+      g = vol * SAMPLE_VOL[nm];
+      range = 40;
+      r *= rnd(0.92, 1.08);
+    } else if (kind === 'burst') {
       this.play('crush', at, vol, rate, 0);
       return;
+    } else {
+      buf = this.get('s:' + kind);
+      g = vol * 0.55;
+      range = 32;
+      r *= rnd(0.9, 1.1);
     }
-    this.route(this.get('s:' + kind), at, vol * 0.55, 32, rate * rnd(0.9, 1.1));
+    // 실제로 들릴 때만 "방금 냈음"으로 침 (멀어서 안 들리는 소리가 차례를 뺏던 문제)
+    if (!this.route(buf, at, g, range, r)) return;
+    this.last.set(kind, now);
+    this.active.push({ kind, at: at.clone(), end: now + (buf.duration / r) * 1000 });
   }
 
   /** 목소리 (비명·신음). 한 사람은 한 번에 한 소리만 (새 소리가 이전 소리를 끊음) */
