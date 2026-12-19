@@ -96,145 +96,153 @@ function biquad(x: Float32Array, sr: number, type: 'lp' | 'hp' | 'bp', f: number
   return x;
 }
 
-/** 잘게 쪼개지는 딱딱 소리들 (뼈 파편, 힘줄 끊김) */
-function clicks(b: Buf, t0: number, span: number, count: number, amp: number, freq: number, rising = false) {
-  const L = b.layer(t0 + span + 0.05);
-  for (let i = 0; i < count; i++) {
-    const u = rising ? Math.sqrt(Math.random()) : Math.pow(Math.random(), 1.8);
-    const t = t0 + u * span;
-    const a = amp * rnd(0.3, 1) * (rising ? 0.4 + u * 0.6 : 1 - u * 0.7);
-    Buf.burst(L, b.sr, t, rnd(0.0008, 0.0025), a);
-  }
-  biquad(L, b.sr, 'bp', freq, 1.2);
-  b.mix(L, 0, 2.2);
-}
-
 /**
- * 질척한 소리: 음높이 없는 짧은 잡음 알갱이들 (낮고 둔하게).
- * (예전엔 음이 올라가는 물방울을 겹쳤더니 비눗방울처럼 들림 → 음 있는 소리는 안 씀)
+ * 축축한 소리 (사용자 피드백: 물방울 → "비눗방울", 날카로운 잡음 → "총소리").
+ * 그래서: 음 없는 잡음인데 천천히 커지고(시작이 안 날카로움), 낮은 쪽만 남기고,
+ * 세기가 불규칙하게 출렁여서 "찌걱·철퍽" 느낌. 고음은 아주 작은 물기 지글거림만.
  */
-function wet(b: Buf, t0: number, span: number, count: number, amp: number, fLo = 180, fHi = 900) {
-  const L = b.layer(t0 + span + 0.1);
-  for (let i = 0; i < count; i++) {
-    const t = t0 + Math.pow(Math.random(), 1.5) * span;
-    const g = new Float32Array(Math.ceil(b.sr * 0.06));
-    Buf.burst(g, b.sr, 0, rnd(0.004, 0.018), amp * rnd(0.4, 1), rnd(0.001, 0.004));
-    biquad(g, b.sr, 'lp', rnd(fLo, fHi) * 1.6, 0.6);
-    const o = Math.floor(t * b.sr);
-    for (let k = 0; k < g.length && o + k < L.length; k++) L[o + k] += g[k];
+function mush(b: Buf, t0: number, dur: number, amp: number, f = 600) {
+  const sr = b.sr;
+  const L = b.layer(t0 + dur + 0.05);
+  const o = Math.floor(t0 * sr);
+  const n = Math.floor(dur * sr);
+  const att = rnd(0.015, 0.035);
+  let mod = 1;
+  for (let i = 0; i < n && o + i < L.length; i++) {
+    const t = i / sr;
+    if ((i & 63) === 0) mod = 0.25 + Math.random() * 0.75; // 불규칙한 출렁임
+    const env = Math.min(1, t / att) * Math.pow(1 - t / dur, 1.6);
+    L[o + i] = (Math.random() * 2 - 1) * env * mod * amp;
   }
-  biquad(L, b.sr, 'hp', 70);
-  b.mix(L, 0, 1.4);
-}
-
-function noiseLayer(b: Buf, t0: number, dur: number, amp: number, type: 'lp' | 'hp' | 'bp', f: number, q = 0.707, attack = 0.001) {
-  const L = b.layer(t0 + dur * 4 + 0.01);
-  Buf.burst(L, b.sr, t0, dur, amp, attack);
-  biquad(L, b.sr, type, f, q);
+  biquad(L, sr, 'lp', f, 0.6);
+  biquad(L, sr, 'lp', f * 1.3, 0.6);
+  biquad(L, sr, 'hp', 90);
   b.mix(L, 0);
+  // 물기: 아주 작은 지글거림
+  const C = b.layer(t0 + dur + 0.05);
+  for (let k = 0, m = Math.floor(dur * 120); k < m; k++) Buf.burst(C, sr, t0 + Math.random() * dur * 0.8, 0.0006, amp * rnd(0.05, 0.15));
+  biquad(C, sr, 'bp', 3000, 0.8);
+  b.mix(C, 0);
 }
 
-function crack(b: Buf, t0: number, amp: number) {
-  noiseLayer(b, t0, 0.005, amp, 'hp', 1500);
-  noiseLayer(b, t0, 0.01, amp * 0.8, 'bp', rnd(900, 1400), 2.5);
-  noiseLayer(b, t0, 0.006, amp * 0.5, 'bp', rnd(2000, 2800), 2.5);
+/** 뼈가 우두둑: 작고 마른 딱딱 소리 여러 개 (큰 "탕" 없이) */
+function snapBits(b: Buf, t0: number, span: number, count: number, amp: number) {
+  const sr = b.sr;
+  const L = b.layer(t0 + span + 0.05);
+  for (let k = 0; k < count; k++) {
+    const t = t0 + Math.pow(Math.random(), 1.4) * span;
+    Buf.burst(L, sr, t, rnd(0.0008, 0.002), amp * rnd(0.3, 1), 0.0004);
+  }
+  biquad(L, sr, 'bp', rnd(1400, 2200), 1.4);
+  biquad(L, sr, 'lp', 4500);
+  b.mix(L, 0, 2);
+}
+
+/** 둔한 몸 부딪힘 (낮고 짧게, 시작 부드럽게) */
+function bodyThump(b: Buf, t0: number, amp: number) {
+  const sr = b.sr;
+  const L = b.layer(t0 + 0.2);
+  const o = Math.floor(t0 * sr);
+  let ph = 0;
+  for (let i = 0; i < sr * 0.15 && o + i < L.length; i++) {
+    const t = i / sr;
+    ph += (TAU * (90 - 40 * Math.min(1, t / 0.08))) / sr;
+    L[o + i] = Math.sin(ph) * Math.min(1, t / 0.006) * Math.exp(-t / 0.035) * amp;
+  }
+  b.mix(L, 0);
+  mush(b, t0, 0.08, amp * 0.5, 350);
 }
 
 const SFX: Record<GoreSfx, (sr: number) => Buf> = {
   bone(sr) {
-    const b = new Buf(sr, 0.45);
-    crack(b, 0.002, 1);
-    clicks(b, 0.006, rnd(0.04, 0.11), Math.floor(rnd(6, 15)), 0.7, rnd(2600, 4200));
-    b.ring(0, rnd(95, 125), 0.05, 0.6, 50);
-    wet(b, 0.01, 0.12, Math.floor(rnd(3, 6)), 0.15, 300, 800);
-    return b.normalize();
+    const b = new Buf(sr, 0.35);
+    snapBits(b, 0.005, rnd(0.05, 0.12), Math.floor(rnd(8, 16)), 0.8);
+    mush(b, 0, 0.15, 0.25, 500);
+    return b.normalize(0.6);
   },
   crush(sr) {
-    const b = new Buf(sr, 0.85);
-    b.ring(0, rnd(60, 80), 0.09, 0.9, 38);
-    noiseLayer(b, 0, 0.25, 0.7, 'lp', 700);
-    clicks(b, 0.004, 0.35, Math.floor(rnd(40, 70)), 0.75, rnd(2600, 3400));
-    clicks(b, 0.01, 0.3, Math.floor(rnd(20, 35)), 0.6, rnd(1000, 1500));
-    crack(b, rnd(0.08, 0.2), 0.7);
-    wet(b, 0.02, 0.4, Math.floor(rnd(10, 18)), 0.3, 150, 600);
-    return b.normalize();
+    const b = new Buf(sr, 0.7);
+    snapBits(b, 0.01, 0.35, Math.floor(rnd(35, 60)), 0.6);
+    mush(b, 0, 0.5, 0.8, 450);
+    bodyThump(b, 0, 0.5);
+    return b.normalize(0.75);
   },
   squelch(sr) {
-    const b = new Buf(sr, 0.55);
-    const L = b.layer(0.4);
-    Buf.burst(L, sr, 0, 0.18, 0.5, 0.01);
-    biquad(L, sr, 'lp', rnd(500, 800), 0.7);
-    b.mix(L, 0);
-    wet(b, 0, 0.3, Math.floor(rnd(14, 26)), 0.6, 160, 700);
-    return b.normalize();
+    const b = new Buf(sr, 0.45);
+    mush(b, 0, rnd(0.22, 0.35), 1, rnd(450, 700));
+    mush(b, rnd(0.06, 0.12), 0.18, 0.5, rnd(300, 500));
+    return b.normalize(0.7);
   },
   tear(sr) {
-    const b = new Buf(sr, 1.0);
-    const end = rnd(0.4, 0.6);
-    // 힘줄이 늘어나며 점점 빨라지는 뚝뚝
-    clicks(b, 0, end, Math.floor(rnd(90, 150)), 0.45, rnd(1500, 2200), true);
-    // 살이 늘어나는 거친 소리 (점점 커짐)
+    const b = new Buf(sr, 0.9);
+    const end = rnd(0.35, 0.55);
+    // 늘어나며 찢어지는 살 (점점 커짐) + 힘줄 툭툭
+    const sr2 = b.sr;
     const L = b.layer(end + 0.05);
+    let mod = 1;
     for (let i = 0; i < L.length; i++) {
-      const u = i / (end * sr);
-      L[i] = (Math.random() * 2 - 1) * Math.min(1, u * u) * 0.35;
+      const u = i / (end * sr2);
+      if ((i & 127) === 0) mod = 0.3 + Math.random() * 0.7;
+      L[i] = (Math.random() * 2 - 1) * Math.min(1, u * u) * mod * 0.6;
     }
-    biquad(L, sr, 'bp', rnd(800, 1100), 2);
+    biquad(L, sr2, 'lp', 900, 0.6);
+    biquad(L, sr2, 'hp', 150);
     b.mix(L, 0);
-    crack(b, end, 1);
-    clicks(b, end + 0.003, 0.06, 10, 0.5, 3500);
-    wet(b, end, 0.35, Math.floor(rnd(14, 22)), 0.5, 160, 800);
-    noiseLayer(b, end, 0.1, 0.4, 'lp', 900, 2);
-    return b.normalize();
+    snapBits(b, end * 0.5, end * 0.5, 12, 0.4);
+    snapBits(b, end, 0.05, 6, 0.7);
+    mush(b, end, 0.3, 0.8, 550);
+    return b.normalize(0.7);
   },
   slice(sr) {
-    const b = new Buf(sr, 0.5);
-    noiseLayer(b, 0, 0.03, 0.8, 'hp', rnd(3200, 4200), 0.7, 0.002);
-    noiseLayer(b, 0.004, 0.07, 0.45, 'bp', rnd(1300, 1800), 1.5);
-    b.ring(0, rnd(140, 170), 0.03, 0.4, 70);
-    wet(b, 0.01, 0.2, Math.floor(rnd(10, 16)), 0.45, 200, 1000);
-    return b.normalize();
+    const b = new Buf(sr, 0.45);
+    // 날이 살을 가르는 "스윽" (짧고 부드럽게) + 축축함
+    const L = b.layer(0.2);
+    for (let i = 0; i < L.length; i++) {
+      const t = i / sr;
+      L[i] = (Math.random() * 2 - 1) * Math.min(1, t / 0.01) * Math.exp(-t / 0.05) * 0.5;
+    }
+    biquad(L, sr, 'bp', 1600, 0.8);
+    b.mix(L, 0);
+    mush(b, 0.01, 0.28, 0.9, 650);
+    return b.normalize(0.65);
   },
   stab(sr) {
-    const b = new Buf(sr, 0.55);
-    b.ring(0, rnd(130, 160), 0.05, 0.85, 60);
-    noiseLayer(b, 0, 0.08, 0.5, 'lp', 600);
-    wet(b, 0.02, 0.22, Math.floor(rnd(8, 13)), 0.5, 180, 600);
-    wet(b, 0.15, 0.15, 6, 0.3, 200, 600); // 빼낼 때
-    return b.normalize();
+    const b = new Buf(sr, 0.5);
+    bodyThump(b, 0, 0.6);
+    mush(b, 0.01, 0.3, 1, 500);
+    mush(b, 0.18, 0.15, 0.4, 400); // 빼낼 때
+    return b.normalize(0.7);
   },
   splat(sr) {
-    const b = new Buf(sr, 0.6);
-    noiseLayer(b, 0, 0.12, 0.5, 'lp', rnd(1400, 2000));
-    // 바닥에 피가 후드득: 짧은 잡음 톡톡
-    const D = b.layer(0.6);
-    for (let i = 0, n = Math.floor(rnd(25, 40)); i < n; i++) Buf.burst(D, sr, 0.02 + Math.pow(Math.random(), 2) * 0.45, rnd(0.002, 0.006), rnd(0.15, 0.5));
-    biquad(D, sr, 'bp', 1800, 0.8);
+    const b = new Buf(sr, 0.5);
+    mush(b, 0, 0.12, 0.7, 900);
+    const D = b.layer(0.5);
+    for (let k = 0, n = Math.floor(rnd(15, 25)); k < n; k++) {
+      const t = 0.03 + Math.pow(Math.random(), 2) * 0.4;
+      const g = new Float32Array(Math.ceil(sr * 0.03));
+      for (let i = 0; i < g.length; i++) g[i] = (Math.random() * 2 - 1) * Math.min(1, i / (sr * 0.003)) * Math.exp(-i / (sr * 0.006));
+      const o = Math.floor(t * sr);
+      const a = rnd(0.1, 0.35);
+      for (let i = 0; i < g.length && o + i < D.length; i++) D[o + i] += g[i] * a;
+    }
+    biquad(D, sr, 'lp', 1400, 0.6);
     b.mix(D, 0);
-    return b.normalize();
+    return b.normalize(0.55);
   },
   gush(sr) {
-    const b = new Buf(sr, 1.7);
-    for (const t of [0, rnd(0.4, 0.5), rnd(0.85, 0.95)]) {
-      noiseLayer(b, t, 0.3, 0.5, 'lp', rnd(900, 1300), 0.707, 0.03);
-      noiseLayer(b, t, 0.2, 0.15, 'bp', 2500, 2, 0.02);
-      wet(b, t, 0.35, 10, 0.4, 250, 900);
-    }
-    return b.normalize();
+    const b = new Buf(sr, 1.6);
+    for (const t of [0, rnd(0.4, 0.5), rnd(0.85, 0.95)]) mush(b, t, 0.4, 1, rnd(600, 900));
+    return b.normalize(0.5);
   },
   thud(sr) {
-    const b = new Buf(sr, 0.5);
-    b.ring(0, rnd(70, 85), 0.08, 1, 45);
-    noiseLayer(b, 0, 0.1, 0.6, 'lp', 250);
-    noiseLayer(b, 0, 0.01, 0.4, 'bp', 1500, 1);
-    wet(b, 0.01, 0.08, 4, 0.12, 200, 500);
-    return b.normalize();
+    const b = new Buf(sr, 0.3);
+    bodyThump(b, 0, 1);
+    return b.normalize(0.6);
   },
   drip(sr) {
-    const b = new Buf(sr, 0.25);
-    noiseLayer(b, 0, 0.008, 1, 'bp', rnd(1200, 1800), 1.2);
-    noiseLayer(b, 0.004, 0.02, 0.4, 'lp', 600);
-    return b.normalize(0.6);
+    const b = new Buf(sr, 0.15);
+    mush(b, 0, 0.04, 1, 800);
+    return b.normalize(0.4);
   },
 };
 
@@ -433,8 +441,8 @@ const VOICES: Record<VoiceKind, (sr: number) => Buf> = {
       key(1.4, 80 * p, 0.45, V.u, 0.9, 0.35, 0.25),
       key(2.0, 60 * p, 0, V.u, 1, 0.5, 0.3),
     ], { vib: 0.02, gurgle: 0.9 });
-    wet(b, 0.4, 1.5, 34, 0.09, 180, 650);
-    noiseLayer(b, 1.95, 0.25, 0.08, 'lp', 1200, 0.707, 0.05);
+    for (let k = 0; k < 8; k++) mush(b, 0.4 + Math.random() * 1.4, 0.12, 0.12, 400);
+    mush(b, 1.95, 0.35, 0.1, 900);
     return b.normalize();
   },
 };
@@ -461,7 +469,7 @@ export class GoreSound {
     this.master.connect(comp).connect(a.destination);
     // 방 울림: 짧게 줄어드는 잡음으로 만든 잔향
     this.verb = a.createConvolver();
-    const len = Math.floor(a.sampleRate * 1.3);
+    const len = Math.floor(a.sampleRate * 0.6);
     const ir = a.createBuffer(2, len, a.sampleRate);
     for (let c = 0; c < 2; c++) {
       const d = ir.getChannelData(c);
@@ -522,7 +530,7 @@ export class GoreSound {
     const len = Math.hypot(dx, dz);
     pan.pan.value = len > 0.5 ? THREE.MathUtils.clamp(((dx * rx + dz * rz) / len) * 0.8, -0.8, 0.8) : 0;
     const send = a.createGain();
-    send.gain.value = 0.18 + 0.5 * (1 - near);
+    send.gain.value = 0.04 + 0.18 * (1 - near);
     src.connect(lp).connect(gain).connect(pan).connect(this.master);
     gain.connect(send).connect(this.verb);
     src.start();
@@ -535,7 +543,7 @@ export class GoreSound {
     if (now - (this.last.get(kind) ?? -1e9) < minGapMs) return;
     this.last.set(kind, now);
     this.master.gain.value = move.goreVolume;
-    this.route(this.get('s:' + kind), at, vol * 0.8, 32, rate * rnd(0.9, 1.1));
+    this.route(this.get('s:' + kind), at, vol * 0.55, 32, rate * rnd(0.9, 1.1));
   }
 
   /** 목소리 (비명·신음). 한 사람은 한 번에 한 소리만 (새 소리가 이전 소리를 끊음) */

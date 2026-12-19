@@ -217,9 +217,8 @@ export class Feedback implements PlayerFeedback {
 
   /** 인형 부위가 떨어져 나감: 날카로운 "뚝" */
   snap(point: THREE.Vector3) {
-    this.sfx('tear', point, 1, 1.15, 60);
-    this.sfx('bone', point, 0.9, 1, 30);
-    this.sfx('splat', point, 0.6, 1, 80);
+    this.sfx('tear', point, 1, 1.1, 60);
+    this.sfx('splat', point, 0.4, 1, 80);
     this.spawnDust(point, 8);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
   }
@@ -227,8 +226,7 @@ export class Feedback implements PlayerFeedback {
   /** 칼로 베임: 날이 살을 가르는 소리 + 뼈 + 피 튐 */
   cut(point: THREE.Vector3) {
     this.sfx('slice', point, 1, 1, 30);
-    this.sfx('bone', point, 0.5, 1.2, 60);
-    this.sfx('splat', point, 0.7, 1, 80);
+    this.sfx('splat', point, 0.4, 1, 80);
     this.spawnDust(point, 8);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
   }
@@ -236,7 +234,6 @@ export class Feedback implements PlayerFeedback {
   /** 인형 부위 파손(내구도 0): 둔탁한 "우직" */
   crunch(point: THREE.Vector3) {
     this.sfx('crush', point, 1);
-    this.sfx('squelch', point, 0.7);
     this.spawnDust(point, 10);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 4);
   }
@@ -250,9 +247,8 @@ export class Feedback implements PlayerFeedback {
   /** 망치로 산산조각: 뼈가 으스러지는 큰 소리 */
   crunchBig(point: THREE.Vector3) {
     const vol = Math.max(0, 1 - point.distanceTo(this.listener) / 40);
-    this.sfx('crush', point, 1.3, 0.9, 0);
-    this.sfx('bone', point, 0.9, 0.85, 0);
-    this.sfx('splat', point, 1, 1, 0);
+    this.sfx('crush', point, 1.2, 0.9, 0);
+    this.sfx('splat', point, 0.6, 1, 0);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 6 * (vol > 0 ? 1 : 0));
   }
 
@@ -270,9 +266,8 @@ export class Feedback implements PlayerFeedback {
   /** 무기 타격: 약하면 "퍽", 강타면 "콰직" + 멈칫 + 크게 흔들림 */
   strike(point: THREE.Vector3, strong: boolean, strength: number) {
     if (strong) {
-      this.sfx('thud', point, 1, 0.9, 0);
-      this.sfx('squelch', point, 0.8, 1, 0);
-      this.noiseHit(3500, 0.05, move.thumpVolume * 0.3, 'highpass');
+      this.sfx('thud', point, 0.8, 0.9, 0);
+      this.sfx('squelch', point, 0.7, 1, 0);
       this.spawnDust(point, 14);
       this.shake = Math.max(this.shake, move.shakeOnBeat * 7);
       this.hitStop = Math.max(this.hitStop, move.hitStopStrongMs / 1000);
