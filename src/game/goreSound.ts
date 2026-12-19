@@ -5,7 +5,7 @@ import { move } from '../config/movement';
  * 잔혹 소리 (사용자 요청 2026-12-19 "죽고 다치는 소리 훨씬 더 리얼하게").
  * 녹음 파일 없이 코드로 소리를 "합성"해서 미리 만들어 둠 (무료·원작 소리 안 씀):
  * - 뼈: 셀러리 꺾는 소리처럼 날카로운 딱 + 잘게 쪼개지는 파편음 + 둔한 쿵
- * - 살·피: 물방울(올라가는 짧은 음)을 잔뜩 겹쳐 질척한 소리
+ * - 살·피: 음높이 없는 짧은 잡음 알갱이를 겹쳐 질척한 소리
  * - 목소리: 성대 떨림(펄스) → 입 모양(모음 공명) 필터로 사람 비명·신음·꾸르륵
  * 재생할 때는 거리만큼 작고 먹먹하게, 좌우로 나뉘고, 방 울림(잔향)을 섞음.
  */
@@ -48,18 +48,6 @@ class Buf {
       const ff = f + (fEnd - f) * Math.min(1, t / (decay * 3));
       ph += (TAU * ff) / sr;
       this.d[o + i] += amp * Math.sin(ph) * Math.exp(-t / decay) * Math.min(1, i / 8);
-    }
-  }
-  /** 물방울: 짧게 울리며 음이 올라감 (질척한 소리의 재료) */
-  bubble(t0: number, f: number, dur: number, amp: number) {
-    const sr = this.sr;
-    const o = Math.floor(t0 * sr);
-    const n = Math.min(this.d.length - o, Math.floor(dur * sr));
-    let ph = 0;
-    for (let i = 0; i < n; i++) {
-      const t = i / sr;
-      ph += (TAU * f * (1 + (1.6 * t) / dur)) / sr;
-      this.d[o + i] += amp * Math.sin(ph) * Math.exp(-t / (dur * 0.35)) * Math.min(1, i / 20);
     }
   }
   /** 거친 소리 조각 (필터는 따로) */
@@ -121,12 +109,22 @@ function clicks(b: Buf, t0: number, span: number, count: number, amp: number, fr
   b.mix(L, 0, 2.2);
 }
 
-/** 질척한 물방울 무리 */
+/**
+ * 질척한 소리: 음높이 없는 짧은 잡음 알갱이들 (낮고 둔하게).
+ * (예전엔 음이 올라가는 물방울을 겹쳤더니 비눗방울처럼 들림 → 음 있는 소리는 안 씀)
+ */
 function wet(b: Buf, t0: number, span: number, count: number, amp: number, fLo = 180, fHi = 900) {
+  const L = b.layer(t0 + span + 0.1);
   for (let i = 0; i < count; i++) {
     const t = t0 + Math.pow(Math.random(), 1.5) * span;
-    b.bubble(t, rnd(fLo, fHi), rnd(0.012, 0.05), amp * rnd(0.35, 1));
+    const g = new Float32Array(Math.ceil(b.sr * 0.06));
+    Buf.burst(g, b.sr, 0, rnd(0.004, 0.018), amp * rnd(0.4, 1), rnd(0.001, 0.004));
+    biquad(g, b.sr, 'lp', rnd(fLo, fHi) * 1.6, 0.6);
+    const o = Math.floor(t * b.sr);
+    for (let k = 0; k < g.length && o + k < L.length; k++) L[o + k] += g[k];
   }
+  biquad(L, b.sr, 'hp', 70);
+  b.mix(L, 0, 1.4);
 }
 
 function noiseLayer(b: Buf, t0: number, dur: number, amp: number, type: 'lp' | 'hp' | 'bp', f: number, q = 0.707, attack = 0.001) {
@@ -138,9 +136,8 @@ function noiseLayer(b: Buf, t0: number, dur: number, amp: number, type: 'lp' | '
 
 function crack(b: Buf, t0: number, amp: number) {
   noiseLayer(b, t0, 0.005, amp, 'hp', 1500);
-  b.ring(t0, rnd(850, 1400), 0.012, amp * 0.5);
-  b.ring(t0, rnd(1900, 2700), 0.008, amp * 0.35);
-  b.ring(t0, rnd(3300, 4200), 0.005, amp * 0.2);
+  noiseLayer(b, t0, 0.01, amp * 0.8, 'bp', rnd(900, 1400), 2.5);
+  noiseLayer(b, t0, 0.006, amp * 0.5, 'bp', rnd(2000, 2800), 2.5);
 }
 
 const SFX: Record<GoreSfx, (sr: number) => Buf> = {
@@ -166,10 +163,9 @@ const SFX: Record<GoreSfx, (sr: number) => Buf> = {
     const b = new Buf(sr, 0.55);
     const L = b.layer(0.4);
     Buf.burst(L, sr, 0, 0.18, 0.5, 0.01);
-    biquad(L, sr, 'lp', rnd(700, 1100), 3);
+    biquad(L, sr, 'lp', rnd(500, 800), 0.7);
     b.mix(L, 0);
-    wet(b, 0, 0.3, Math.floor(rnd(14, 26)), 0.6, 160, 900);
-    b.ring(0.02, 320, 0.06, 0.2, 120);
+    wet(b, 0, 0.3, Math.floor(rnd(14, 26)), 0.6, 160, 700);
     return b.normalize();
   },
   tear(sr) {
@@ -204,14 +200,17 @@ const SFX: Record<GoreSfx, (sr: number) => Buf> = {
     b.ring(0, rnd(130, 160), 0.05, 0.85, 60);
     noiseLayer(b, 0, 0.08, 0.5, 'lp', 600);
     wet(b, 0.02, 0.22, Math.floor(rnd(8, 13)), 0.5, 180, 600);
-    b.ring(0.15, 600, 0.05, 0.1, 200); // 빼낼 때 빨려 나오는 소리
-    wet(b, 0.15, 0.15, 6, 0.3, 300, 900);
+    wet(b, 0.15, 0.15, 6, 0.3, 200, 600); // 빼낼 때
     return b.normalize();
   },
   splat(sr) {
     const b = new Buf(sr, 0.6);
     noiseLayer(b, 0, 0.12, 0.5, 'lp', rnd(1400, 2000));
-    for (let i = 0, n = Math.floor(rnd(25, 40)); i < n; i++) b.bubble(0.02 + Math.pow(Math.random(), 2) * 0.45, rnd(900, 2600), rnd(0.004, 0.012), rnd(0.1, 0.35));
+    // 바닥에 피가 후드득: 짧은 잡음 톡톡
+    const D = b.layer(0.6);
+    for (let i = 0, n = Math.floor(rnd(25, 40)); i < n; i++) Buf.burst(D, sr, 0.02 + Math.pow(Math.random(), 2) * 0.45, rnd(0.002, 0.006), rnd(0.15, 0.5));
+    biquad(D, sr, 'bp', 1800, 0.8);
+    b.mix(D, 0);
     return b.normalize();
   },
   gush(sr) {
@@ -233,8 +232,8 @@ const SFX: Record<GoreSfx, (sr: number) => Buf> = {
   },
   drip(sr) {
     const b = new Buf(sr, 0.25);
-    b.bubble(0, rnd(1200, 2200), 0.03, 1);
-    noiseLayer(b, 0, 0.01, 0.1, 'hp', 3000);
+    noiseLayer(b, 0, 0.008, 1, 'bp', rnd(1200, 1800), 1.2);
+    noiseLayer(b, 0.004, 0.02, 0.4, 'lp', 600);
     return b.normalize(0.6);
   },
 };
