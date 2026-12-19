@@ -218,7 +218,7 @@ export class Feedback implements PlayerFeedback {
   /** 인형 부위가 떨어져 나감: 날카로운 "뚝" */
   snap(point: THREE.Vector3) {
     this.sfx('tear', point, 1, 1.1, 60);
-    this.sfx('splat', point, 0.4, 1, 80);
+    this.sfx('splat', point, 0.7, 1, 150);
     this.spawnDust(point, 8);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
   }
@@ -226,7 +226,7 @@ export class Feedback implements PlayerFeedback {
   /** 칼로 베임: 날이 살을 가르는 소리 + 뼈 + 피 튐 */
   cut(point: THREE.Vector3) {
     this.sfx('slice', point, 1, 1, 30);
-    this.sfx('splat', point, 0.4, 1, 80);
+    this.sfx('splat', point, 0.7, 1, 150);
     this.spawnDust(point, 8);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 3);
   }
@@ -241,21 +241,21 @@ export class Feedback implements PlayerFeedback {
   /** 질척한 살 찢기는 소리 (잔혹 효과). 멀면 작게 */
   squish(point: THREE.Vector3, strength: number) {
     this.sfx('squelch', point, Math.min(1.3, 0.4 + strength * 0.6), 1, 50);
-    if (strength >= 1) this.sfx('splat', point, Math.min(1, strength * 0.6), 1, 80);
+    if (strength >= 1) this.sfx('splat', point, Math.min(1, strength * 0.7), 1, 150);
   }
 
   /** 망치로 산산조각: 뼈가 으스러지는 큰 소리 */
   crunchBig(point: THREE.Vector3) {
     const vol = Math.max(0, 1 - point.distanceTo(this.listener) / 40);
-    this.sfx('crush', point, 1.2, 0.9, 0);
-    this.sfx('splat', point, 0.6, 1, 0);
+    this.sfx('crush', point, 0.9, 0.9, 0);
+    this.sfx('burst', point, 1, 1, 200);
     this.shake = Math.max(this.shake, move.shakeOnBeat * 6 * (vol > 0 ? 1 : 0));
   }
 
   /** 동맥에서 피 뿜는 소리 (쉬익) */
   spurt(point: THREE.Vector3, strength: number) {
     // 부드러운 "쏴아" (짧고 센 소리 반복 → 총소리 같다는 피드백으로 바꿈). 1.1초에 한 번만
-    this.sfx('bleed', point, Math.min(0.6, 0.25 + strength * 0.5), 1, 1100);
+    this.sfx('bleed', point, Math.min(0.8, 0.35 + strength * 0.5), 1, 2200);
   }
 
   /** 인형에 큰 충격 (피해가 들어감) */

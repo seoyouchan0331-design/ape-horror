@@ -10,7 +10,21 @@ import { move } from '../config/movement';
  * 재생할 때는 거리만큼 작고 먹먹하게, 좌우로 나뉘고, 방 울림(잔향)을 섞음.
  */
 
-export type GoreSfx = 'bone' | 'crush' | 'squelch' | 'tear' | 'slice' | 'stab' | 'splat' | 'gush' | 'thud' | 'drip' | 'bleed';
+export type GoreSfx = 'bone' | 'crush' | 'squelch' | 'tear' | 'slice' | 'stab' | 'splat' | 'gush' | 'thud' | 'drip' | 'bleed' | 'burst';
+
+/**
+ * 사용자가 준 녹음 소리 (public/sfx, 2026-12-19). 불러오면 합성 소리 대신 이걸 씀.
+ * - blood-splatter: 순간 피 튐 (Pixabay universfield) / blood-burst: 몸이 터지며 피가 확 (ElevenLabs)
+ * - blood-gush: 피 뿜어져 나옴 (ElevenLabs) / blood-ooze: 피가 줄줄 새어 나옴
+ */
+const SAMPLES: Partial<Record<GoreSfx, string[]>> = {
+  splat: ['blood-splatter'],
+  burst: ['blood-burst'],
+  bleed: ['blood-gush', 'blood-ooze'],
+  gush: ['blood-gush'],
+};
+/** 녹음 소리별 크기 (합성 소리와 맞춤) */
+const SAMPLE_VOL: Record<string, number> = { 'blood-splatter': 1, 'blood-burst': 0.9, 'blood-gush': 0.7, 'blood-ooze': 0.8 };
 export type VoiceKind = 'pain' | 'grunt' | 'scream' | 'groan' | 'death';
 
 const TAU = Math.PI * 2;
@@ -153,7 +167,7 @@ function bodyThump(b: Buf, t0: number, amp: number) {
   mush(b, t0, 0.08, amp * 0.5, 350);
 }
 
-const SFX: Record<GoreSfx, (sr: number) => Buf> = {
+const SFX: Record<Exclude<GoreSfx, 'burst'>, (sr: number) => Buf> = {
   bone(sr) {
     const b = new Buf(sr, 0.35);
     snapBits(b, 0.005, rnd(0.05, 0.12), Math.floor(rnd(8, 16)), 0.8);
@@ -490,6 +504,7 @@ export class GoreSound {
   private verb: ConvolverNode;
   private voices = new Map<number, { src: AudioBufferSourceNode; gain: GainNode }>();
   private last = new Map<string, number>();
+  private samples = new Map<string, AudioBuffer>();
 
   constructor(private a: AudioContext, private listener: THREE.Vector3, private yaw: () => number) {
     this.master = a.createGain();
@@ -518,13 +533,21 @@ export class GoreSound {
     // 처음 쓸 때 끊기지 않게 조금씩 미리 만들어 둠
     const names = [...Object.keys(SFX).map((k) => 's:' + k), ...Object.keys(VOICES).map((k) => 'v:' + k)];
     names.forEach((nm, i) => setTimeout(() => this.get(nm), 200 + i * 60));
+    // 녹음 소리 불러오기 (실패하면 합성 소리 그대로)
+    for (const nm of new Set(Object.values(SAMPLES).flat())) {
+      fetch(`${import.meta.env.BASE_URL}sfx/${nm}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((ab) => a.decodeAudioData(ab))
+        .then((buf) => this.samples.set(nm, buf))
+        .catch(() => {});
+    }
   }
 
   private get(name: string) {
     let list = this.bank.get(name);
     if (!list) {
       const [kind, id] = name.split(':');
-      const make = kind === 's' ? SFX[id as GoreSfx] : VOICES[id as VoiceKind];
+      const make = kind === 's' ? SFX[id as Exclude<GoreSfx, 'burst'>] : VOICES[id as VoiceKind];
       list = [];
       for (let i = 0; i < VARIANTS; i++) {
         const b = make(this.a.sampleRate);
@@ -571,11 +594,21 @@ export class GoreSound {
   }
 
   /** 잔혹 효과음 (뼈·살·피). minGapMs: 같은 소리가 너무 겹치지 않게 */
-  play(kind: GoreSfx, at: THREE.Vector3, vol = 1, rate = 1, minGapMs = 40) {
+  play(kind: GoreSfx, at: THREE.Vector3, vol = 1, rate = 1, minGapMs = 40): void {
     const now = performance.now();
     if (now - (this.last.get(kind) ?? -1e9) < minGapMs) return;
     this.last.set(kind, now);
     this.master.gain.value = move.goreVolume;
+    const names = (SAMPLES[kind] ?? []).filter((n) => this.samples.has(n));
+    if (names.length) {
+      const nm = names[Math.floor(Math.random() * names.length)];
+      this.route(this.samples.get(nm)!, at, vol * SAMPLE_VOL[nm], 40, rate * rnd(0.92, 1.08));
+      return;
+    }
+    if (kind === 'burst') {
+      this.play('crush', at, vol, rate, 0);
+      return;
+    }
     this.route(this.get('s:' + kind), at, vol * 0.55, 32, rate * rnd(0.9, 1.1));
   }
 
