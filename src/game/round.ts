@@ -15,6 +15,7 @@ import { CELL, WATER_Y, type Facility } from './facility';
 import type { Door } from './devices';
 import type { VoiceKind } from './goreSound';
 import { QUERY_NO_HANDS } from './physicsGroups';
+import { EscapeGame } from './escape';
 
 /**
  * 술래 모드 판 관리자 (기획서 5장, 개발 6단계 — 혼자 AI 상대).
@@ -31,7 +32,10 @@ const INTRO_SEC = 3;
 const REPATH_MS = 700;
 
 export type Role = 'monster' | 'survivor';
-export type LifeState = 'free' | 'caught' | 'down' | 'dead';
+/** escaped = 탈출 모드에서 출구로 나감 (판에서 빠짐) */
+export type LifeState = 'free' | 'caught' | 'down' | 'dead' | 'escaped';
+/** hide = 숨바꼭질 (기본) · escape = 탈출 모드 (열쇠 모아 출구로) */
+export type GameMode = 'hide' | 'escape';
 export type Phase = 'idle' | 'intro' | 'hide' | 'hunt' | 'result';
 
 /** AI 몸이 내는 소리는 안 냄 (내 귀에 다 들리면 시끄러움) */
@@ -115,6 +119,11 @@ export class Round {
   /** 지금 판 맵 · 맵 고르기 ('random' 또는 맵 id, 시작 화면에서 정함) */
   map: Facility;
   mapChoice = 'random';
+  /** 모드 고르기 (시작 화면) · 이번 판 모드 */
+  modeChoice: GameMode = 'hide';
+  mode: GameMode = 'hide';
+  /** 탈출 모드: 열쇠·출구 */
+  readonly escape: EscapeGame;
   private lastMapAt = new Map<string, number>();
   /** 정전 시작 · 끝 시각 */
   private blackoutAt = Infinity;
@@ -145,6 +154,7 @@ export class Round {
 
   constructor(private d: RoundDeps) {
     this.map = d.maps[0];
+    this.escape = new EscapeGame(d.scene);
     this.meP = this.makeParticipant(0, '나', true, d.me);
     this.hookWeapons();
     // 소나 핑 표시: 벽 너머로도 보이는 빨간 기둥 (깊이 검사 끔)
@@ -190,8 +200,16 @@ export class Round {
   get survivors() {
     return this.list.filter((p) => p.role === 'survivor');
   }
+  /** 아직 판 안에 있는 생존자 수 (죽거나 탈출하면 빠짐) */
   get aliveCount() {
-    return this.survivors.filter((p) => p.life !== 'dead').length;
+    return this.survivors.filter((p) => !this.gone(p)).length;
+  }
+  get escapedCount() {
+    return this.survivors.filter((p) => p.life === 'escaped').length;
+  }
+  /** 판에서 빠진 생존자 (죽음·탈출) */
+  gone(p: Participant) {
+    return p.life === 'dead' || p.life === 'escaped';
   }
   /** 모든 인형 (무기 판정·손 힘 계산용) */
   get dolls() {
@@ -402,7 +420,7 @@ export class Round {
         ...SILENT,
         plant: (pt, _kind, s) => {
           if (holder.p && holder.p.ape.active && this.active) {
-            const followed = this.meP.life === 'dead' && holder.p === this.monster;
+            const followed = this.gone(this.meP) && holder.p === this.monster;
             this.d.fx.remoteStep(pt, holder.p.role === 'monster', s, followed);
           }
         },
@@ -487,6 +505,9 @@ export class Round {
       p.ape.facing = p.role === 'monster' ? 0 : Math.PI; // 몬스터는 생존자 쪽(+z), 생존자는 벽 쪽
       p.driver?.stop(now);
     }
+    this.mode = this.modeChoice;
+    if (this.mode === 'escape') this.escape.setup(this.map, this.survivorSpawn, this.monsterSpawn);
+    else this.escape.clear();
     this.updateGrabbables();
     this.setPhase('intro', now, INTRO_SEC);
     this.d.fx.horn(true);
@@ -534,6 +555,60 @@ export class Round {
       g.push({ body: p.ape.body, mesh: p.ape.bodyMesh, home: this.survivorSpawn.clone() });
       g.push(...p.doll.asProps());
     }
+  }
+
+  /** 탈출 모드: 열쇠 줍기 · 출구 열기 · 탈출 (생존자가 가까이 가면 저절로) */
+  private updateEscape(now: number) {
+    const e = this.escape;
+    const near = (a: THREE.Vector3, b: THREE.Vector3, r: number) => Math.hypot(a.x - b.x, a.z - b.z) < r && Math.abs(a.y - (b.y + 0.6)) < 1.3;
+    for (const p of this.survivors) {
+      if (p.life !== 'free') continue;
+      const at = this.posOf(p);
+      for (const k of e.keys) {
+        if (k.taken || !near(at, k.at, 1.6)) continue;
+        e.take(k);
+        this.d.fx.keyPick(false);
+        this.noise(k.at, move.escapeKeyNoise); // 주울 때 소리 → 가까운 몬스터가 들음
+        const left = e.need - e.got;
+        const who = p.isMe ? '열쇠를 주웠다!' : `${p.name}가 열쇠를 주웠어요`;
+        if (left) this.say(`${who} (남은 열쇠 ${left}개)`, 2500);
+        else {
+          e.openExit();
+          this.d.fx.keyPick(true);
+          this.say('열쇠를 다 모았다! 출구가 열렸어요 — 초록 빛기둥으로!', 3500);
+          this.noise(e.exitAt, Infinity); // 몬스터도 출구가 열린 걸 앎
+        }
+      }
+      if (e.open && near(at, e.exitAt, 1.8)) {
+        p.life = 'escaped';
+        p.goal = null;
+        p.driver?.stop(now);
+        p.ape.setActive(false);
+        this.d.fx.keyPick(true);
+        this.say(p.isMe ? '탈출 성공! 몬스터 시점으로 관전해요' : `${p.name} 탈출!`, 2500);
+      }
+    }
+  }
+
+  /** AI 생존자의 탈출 목표: 출구가 열렸으면 출구, 아니면 (셋 중 둘은) 가장 가까운 열쇠 */
+  private escapeGoal(p: Participant, from: THREE.Vector3) {
+    const e = this.escape;
+    if (e.open) return e.exitAt.clone().setY(e.exitAt.y + 0.6);
+    if (p.id % 3 === 0) return null; // 몇 명은 숨어 있다가 출구가 열리면 나감
+    let best: THREE.Vector3 | null = null;
+    for (const k of e.keys) if (!k.taken && (!best || k.at.distanceTo(from) < best.distanceTo(from))) best = k.at;
+    return best ? best.clone().setY(best.y + 0.6) : null;
+  }
+
+  /** 탈출 모드 끝: 생존자 절반 이상 탈출하면 생존자 승리 (사용자 결정) */
+  private finishEscape(now: number) {
+    const total = this.survivors.length;
+    const out = this.escapedCount;
+    const won = out * 2 >= total;
+    this.monsterWon = !won;
+    this.resultText = won ? `생존자 승리! ${out}/${total}명 탈출` : `몬스터 승리! 탈출 ${out}/${total}명 (절반 못 넘음)`;
+    this.setPhase('result', now, move.resultSeconds);
+    this.d.fx.horn(won);
   }
 
   private finish(now: number, monsterWon: boolean) {
@@ -584,7 +659,7 @@ export class Round {
   }
 
   private onDeath(p: Participant, reason: string) {
-    if (!this.active || p.role !== 'survivor' || p.life === 'dead') return;
+    if (!this.active || p.role !== 'survivor' || this.gone(p)) return;
     p.life = 'dead';
     p.deathReason = reason;
     this.deathSound(p, reason);
@@ -609,7 +684,7 @@ export class Round {
   /** 비명·신음 (세기 순위가 높은 소리는 낮은 소리를 끊고 들어감) */
   private cry(p: Participant, kind: VoiceKind, force = false) {
     if (!move.voiceOn) return; // 사용자 요청 "비명은 빼" (튜닝 "소리"에서 다시 켤 수 있음)
-    if (p.role !== 'survivor' || p.life === 'dead' || p.doll.dead) return;
+    if (p.role !== 'survivor' || this.gone(p) || p.doll.dead) return;
     const now = performance.now();
     const pri = { groan: 1, grunt: 2, pain: 3, scream: 4, death: 5 }[kind];
     if (!force && now < p.voiceAt && pri <= p.voicePri) return;
@@ -651,7 +726,10 @@ export class Round {
     if (now >= this.phaseEnd) {
       if (this.phase === 'intro') this.setPhase('hide', now, move.hideSeconds);
       else if (this.phase === 'hide') this.setPhase('hunt', now, move.roundSeconds * this.map.huntScale);
-      else if (this.phase === 'hunt') this.finish(now, false);
+      else if (this.phase === 'hunt') {
+        if (this.mode === 'escape') this.finishEscape(now);
+        else this.finish(now, false);
+      }
       else if (this.phase === 'result') {
         this.newRound(now);
         return;
@@ -707,7 +785,7 @@ export class Round {
         if (p.ape.body.translation().y < -10) this.onDeath(p, '떨어짐');
         continue;
       }
-      if (p.life === 'dead') continue;
+      if (this.gone(p)) continue;
       if (p.doll.torsoPos().y < -10) {
         this.onDeath(p, '떨어짐');
         continue;
@@ -740,8 +818,13 @@ export class Round {
     this.updateDevices(dt, now);
     for (const p of this.pool) p.ape.fixedUpdate(dt, now);
 
-    // 승패: 생존자 전원 처치 → 몬스터 승리
-    if (this.phase === 'hunt' && this.aliveCount === 0) this.finish(now, true);
+    if (this.mode === 'escape' && this.phase === 'hunt') this.updateEscape(now);
+
+    // 승패: 생존자 전원 처치 → 몬스터 승리 (탈출 모드: 남은 생존자가 없으면 탈출 수로 결정)
+    if (this.phase === 'hunt' && this.aliveCount === 0) {
+      if (this.mode === 'escape') this.finishEscape(now);
+      else this.finish(now, true);
+    }
   }
 
   /**
@@ -861,7 +944,7 @@ export class Round {
 
   private ping(now: number) {
     this.d.fx.ping();
-    this.pingSpots = this.survivors.filter((p) => p.life !== 'dead').map((p) => ({ p, at: this.posOf(p) }));
+    this.pingSpots = this.survivors.filter((p) => !this.gone(p)).map((p) => ({ p, at: this.posOf(p) }));
     this.pingShowUntil = now + move.pingShowSec * 1000;
     // AI 생존자: 핑에 걸리면 가끔 자리를 옮김
     for (const s of this.pingSpots) if (!s.p.isMe && s.p.life === 'free' && Math.random() < 0.5) s.p.goal = this.pickHideSpot(s.p);
@@ -1044,6 +1127,14 @@ export class Round {
         p.fleeing = false;
         p.goal = this.pickHideSpot(p);
       }
+      // 탈출 모드: 몬스터가 안 가까우면 열쇠·출구로
+      if (this.mode === 'escape' && !p.fleeing && !heard) {
+        const obj = this.escapeGoal(p, mePos);
+        if (obj && (!p.goal || p.goal.distanceTo(obj) > 0.5)) {
+          p.goal = obj;
+          p.restUntil = 0;
+        }
+      }
     }
     // 목표가 없으면 (일어난 직후 등) 숨을 곳을 새로 고름. 숨은 자리에서 쉬는 시간이 끝나면 자리를 옮김
     if (!p.goal && (!p.restUntil || now >= p.restUntil)) {
@@ -1111,7 +1202,7 @@ export class Round {
     let td = 1e9;
     let tScore = 1e9;
     for (const s of this.survivors) {
-      if (s.life === 'dead' || s.life === 'caught') continue;
+      if (this.gone(s) || s.life === 'caught') continue;
       if (this.aiHold?.victim === s) continue;
       const d = this.flatDist(this.posOf(s), mPos);
       const score = d + (s.life === 'down' ? 4 : 0);
@@ -1252,7 +1343,7 @@ export class Round {
     let best: THREE.Vector3 | null = null;
     let bestScore = 1e9;
     for (const s of this.survivors) {
-      if (s.life === 'dead' || s.life === 'caught') continue;
+      if (this.gone(s) || s.life === 'caught') continue;
       const p = this.posOf(s);
       const cell = nav.nearestWalkable(p, false);
       const st = steps.get(nav.key(cell));
@@ -1499,6 +1590,7 @@ export class Round {
   /** 매 프레임: AI 유인원·무기·핑 표시 */
   render(dt: number, now: number) {
     for (const p of this.pool) p.ape.render(dt, now);
+    this.escape.render(now);
 
     // AI 몬스터 무기 (오른손에 듦)
     const m = this.monster;
@@ -1538,7 +1630,7 @@ export class Round {
   cameraTarget(): { pos: THREE.Vector3; body: RAPIER.RigidBody; facing?: number; size?: number } | null {
     if (!this.active) return null;
     const me = this.meP;
-    if (me.role === 'survivor' && me.life === 'dead' && this.monster) {
+    if (me.role === 'survivor' && this.gone(me) && this.monster) {
       // 관전: 몬스터 뒤에서 몬스터가 보는 쪽을 봄
       return { pos: this.posOf(this.monster), body: this.monster.ape.body, facing: this.monster.ape.facing, size: this.monster.ape.size };
     }
@@ -1551,6 +1643,7 @@ export class Round {
   /** HUD에 보여 줄 인형: 내가 잡혔으면 내 인형, 내가 몬스터로 쥐고 있으면 그 인형 */
   focusDoll(): Ragdoll | null {
     if (!this.active) return null;
+    if (this.meP.life === 'escaped') return null;
     if (this.meP.life !== 'free') return this.meP.doll;
     if (this.iAmMonster) {
       for (const side of ['left', 'right'] as Side[]) {
@@ -1567,6 +1660,7 @@ export class Round {
   /** 판 그만하기 (연습장으로). AI 수 변경은 다음 판(newRound)에서 반영됨 */
   stop() {
     this.releaseAiHold();
+    this.escape.clear();
     this.phase = 'idle';
     this.monster = null;
     for (const p of this.pool) p.ape.setActive(false);

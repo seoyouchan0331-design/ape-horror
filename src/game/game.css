@@ -329,6 +329,8 @@ html, body {
 #hud-round .face.me { box-shadow: 0 0 0 2px var(--ui-yellow); }
 #hud-round .face.caught, #hud-round .face.down { box-shadow: 0 0 0 2px #ff8a3c; animation: rd-blink 0.6s infinite alternate; }
 #hud-round .face.dead svg { filter: grayscale(1) brightness(0.45); }
+#hud-round .face.escaped { box-shadow: 0 0 0 2px #3cff8a; }
+#hud-round .face.escaped svg { opacity: 0.55; }
 #hud-round .face .x::before, #hud-round .face .x::after {
   content: '';
   position: absolute;

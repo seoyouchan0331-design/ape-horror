@@ -86,6 +86,7 @@ export async function startGame(app: HTMLElement) {
       <div class="lobby" id="lobby" hidden>
         <button id="btn-ai">AI랑 하기</button>
         <div class="maps" id="map-pick"><span>맵</span><button data-map="random">무작위</button><button data-map="office">노란 사무실</button><button data-map="pool">물에 잠긴 수영장</button><button data-map="house">거인의 집</button></div>
+        <div class="maps" id="mode-pick"><span>모드</span><button data-mode="hide">숨바꼭질</button><button data-mode="escape">탈출</button></div>
         <button id="btn-solo">연습장</button>
         <button id="btn-mobile" class="sub">📱 폰 조작</button>
       </div>
@@ -93,6 +94,7 @@ export async function startGame(app: HTMLElement) {
       <button id="btn-info" class="corner">i</button>
       <div class="more" id="start-more" hidden>
         <p><b>AI랑 하기</b>: 나와 AI들 중 한 명이 랜덤으로 몬스터가 돼요. 생존자는 숨고 도망치고, 몬스터는 잡아서 처치!<br/>
+        <b>모드</b>: 숨바꼭질 = 끝까지 살아남기 · 탈출 = 열쇠를 다 모아 출구로 (절반 이상 나가면 생존자 승리).<br/>
         <b>연습장</b>: 더미 인형으로 이동·손·무기 연습.<br/>
         조작: 키보드 <b>Q/E</b>로 팔을 밀어 달리기, 화면을 눌러 손 뻗기. 게임 중 <b>?</b> 버튼으로 조작법을 다시 볼 수 있어요.</p>
         <div class="multi">
@@ -333,6 +335,16 @@ export async function startGame(app: HTMLElement) {
     for (const b of document.querySelectorAll<HTMLButtonElement>('#map-pick button')) b.classList.toggle('on', b.dataset.map === id);
   };
   pickMap(localStorage.getItem(MAP_KEY) ?? 'random');
+  // 모드 고르기 (숨바꼭질 / 탈출, 기억해 둠)
+  const MODE_KEY = 'ape-horror.mode';
+  const pickMode = (id: string) => {
+    const m = id === 'escape' ? 'escape' : 'hide';
+    round!.modeChoice = m;
+    localStorage.setItem(MODE_KEY, m);
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#mode-pick button')) b.classList.toggle('on', b.dataset.mode === m);
+  };
+  pickMode(localStorage.getItem(MODE_KEY) ?? 'hide');
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#mode-pick button')) b.onclick = () => pickMode(b.dataset.mode!);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#map-pick button')) b.onclick = () => pickMap(b.dataset.map!);
   // 폰 조작 켜기/끄기 (다시 불러와서 적용). 폰처럼 보이는데 꺼져 있으면 눈에 띄게
   const mb = $('btn-mobile');
@@ -494,13 +506,15 @@ export async function startGame(app: HTMLElement) {
     roleEl.innerHTML = r.iAmMonster ? `너는 ${r.monsterInfo.name} <small>${r.monsterInfo.hint} · R 무기</small>` : '너는 생존자 <small>숨고 도망쳐!</small>';
     roleEl.className = `role ${r.iAmMonster ? 'monster' : 'survivor'}`;
     const me = r.me;
-    const myState = me.role === 'survivor' ? { free: '', caught: '잡혔어요!', down: '쓰러짐 — 곧 일어나요', dead: '죽음 — 몬스터 시점으로 관전 중' }[me.life] : '';
-    $('rd-info').textContent = `남은 생존자 ${r.aliveCount}/${survivors.length}${myState ? ' · ' + myState : ''}`;
+    const myState = me.role === 'survivor' ? { free: '', caught: '잡혔어요!', down: '쓰러짐 — 곧 일어나요', dead: '죽음 — 몬스터 시점으로 관전 중', escaped: '탈출! — 몬스터 시점으로 관전 중' }[me.life] : '';
+    const esc = r.mode === 'escape' ? ` · ${r.escape.open ? '🚪 출구 열림! 초록 빛기둥으로' : `🔑 열쇠 ${r.escape.got}/${r.escape.need}`} · 탈출 ${r.escapedCount}` : '';
+    $('rd-info').textContent = `남은 생존자 ${r.aliveCount}/${survivors.length}${esc}${myState ? ' · ' + myState : ''}`;
     $('rd-dark-sec').textContent = `${left}초`;
 
     // 가운데 큰 글자 (판 시작·숨는 시간)
     let big = '';
-    if (r.phase === 'intro') big = `<small>맵: ${r.map.name}</small><br/>` + (r.iAmMonster ? `이번 판 몬스터는…<br/><b>나! (${r.monsterInfo.name})</b><br/><small>${r.monsterInfo.hint}</small>` : `이번 판 몬스터는…<br/><b>${r.monster!.name} (${r.monsterInfo.name})</b>`);
+    const modeLine = r.mode === 'escape' ? `<small>탈출 모드: 노란 빛기둥의 열쇠 ${r.escape.need}개를 모으면 출구(빨강→초록)가 열려요. 절반 이상 나가면 생존자 승리!</small><br/>` : '';
+    if (r.phase === 'intro') big = `<small>맵: ${r.map.name}</small><br/>` + modeLine + (r.iAmMonster ? `이번 판 몬스터는…<br/><b>나! (${r.monsterInfo.name})</b><br/><small>${r.monsterInfo.hint}</small>` : `이번 판 몬스터는…<br/><b>${r.monster!.name} (${r.monsterInfo.name})</b>`);
     else if (r.phase === 'hide' && !r.iAmMonster) big = `숨어라!<br/><b>${left}</b>초 뒤 몬스터가 풀려나요`;
     center.hidden = !big;
     if (big) center.innerHTML = big;
@@ -515,8 +529,9 @@ export async function startGame(app: HTMLElement) {
         const rows = [...survivors, r.monster!]
           .map((p) => {
             const mon = p.role === 'monster';
-            const badge = mon ? r.monsterInfo.name : p.life === 'dead' ? '사망' : '생존';
-            const stat = mon ? `처치 ${p.kills}` : p.life === 'dead' ? p.deathReason : '살아남음';
+            const esc = r.mode === 'escape';
+            const badge = mon ? r.monsterInfo.name : p.life === 'dead' ? '사망' : p.life === 'escaped' ? '탈출' : esc ? '갇힘' : '생존';
+            const stat = mon ? `처치 ${p.kills}` : p.life === 'dead' ? p.deathReason : p.life === 'escaped' ? '출구로 나감' : esc ? '못 나감' : '살아남음';
             return `<div class="res-row${mon ? ' monster' : ''}${p.life === 'dead' ? ' dead' : ''}${p.isMe ? ' me' : ''}">
               <span class="face">${mon ? FACE_MONSTER : FACE_SURVIVOR}</span><span class="nm">${p.name}</span>
               <span class="badge">${badge}</span><span class="stat">${stat}</span></div>`;
@@ -524,7 +539,7 @@ export async function startGame(app: HTMLElement) {
           .join('');
         resultEl.innerHTML = `<div class="res-panel">
           <div class="res-head ${r.monsterWon ? 'lose' : 'win'}">${r.monsterWon ? '몬스터 승리' : '생존자 승리'}</div>
-          <div class="res-sub">${iWon ? '내가 이겼어요!' : '졌어요…'}</div>
+          <div class="res-sub">${iWon ? '내가 이겼어요!' : '졌어요…'}${r.mode === 'escape' ? ` · 탈출 ${r.escapedCount}/${survivors.length}명` : ''}</div>
           ${rows}
           <div class="res-foot"><button id="btn-next">다음 판 ▶</button><span id="res-left"></span></div></div>`;
       }

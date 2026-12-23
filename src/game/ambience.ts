@@ -101,7 +101,7 @@ export class Ambience {
     // 심장 박동 + 공포 화면 (내가 생존자, 살아 있고, 사냥 중)
     let k = 0;
     const m = round.monster;
-    if (round.active && m && !m.isMe && round.me.life !== 'dead' && (round.phase === 'hunt' || round.phase === 'hide')) {
+    if (round.active && m && !m.isMe && !round.gone(round.me) && (round.phase === 'hunt' || round.phase === 'hide')) {
       const d = round.posOf(m).distanceTo(me);
       k = Math.max(0, 1 - d / move.heartRange);
       if (round.me.life === 'caught') k = 1;

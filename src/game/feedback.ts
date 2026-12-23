@@ -325,6 +325,13 @@ export class Feedback implements PlayerFeedback {
     this.tone(high ? 220 : 110, high ? 200 : 90, 0.7, 0.25);
   }
 
+  /** 탈출 모드: 열쇠 주움 (딩동) · 출구 열림/탈출 (올라가는 소리) */
+  keyPick(big: boolean) {
+    this.tone(880, 1320, 0.16, 0.16);
+    setTimeout(() => this.tone(1320, 1760, 0.22, 0.13), 110);
+    if (big) setTimeout(() => this.tone(520, 1560, 0.7, 0.18), 240);
+  }
+
   /** 누가 잡힘 */
   caught(point: THREE.Vector3) {
     this.sfx('thud', point, 0.9);
